@@ -195,6 +195,10 @@ void LotAssetCache::shutdown(GpuRenderer& gpu) noexcept {
         gpu.destroy_texture(tex);
     }
     tex_cache_.clear();
+    for (auto& [_, gm] : casp_geom_cache_) {
+        gpu.destroy_mesh(gm);
+    }
+    casp_geom_cache_.clear();
     gpu.destroy_mesh(fallback_cube_);
     gpu.destroy_mesh(sim_body_);
     has_sim_body_ = false;
@@ -241,6 +245,54 @@ bool LotAssetCache::load_sim_body_geom(GpuRenderer& gpu) {
         }
     }
     return false;
+}
+
+const GpuMesh* LotAssetCache::get_or_load_casp_geom(GpuRenderer& gpu, uint64_t casp_id) {
+    auto it = casp_geom_cache_.find(casp_id);
+    if (it != casp_geom_cache_.end()) {
+        return it->second.vbuf ? &it->second : nullptr;
+    }
+
+    GpuMesh mesh{};
+    if (mounted_ && casp_id != 0) {
+        std::string err;
+        std::vector<uint8_t> craw;
+        assets::DecodedCasp casp;
+        // CASP parts live in ClientFullBuild/ClientDeltaBuild/DLC with group=0.
+        const core::TgiKey ck{assets::kResourceTypeCasp, 0u, casp_id};
+        if (client_resman_.read(ck, craw, err) &&
+            assets::decode_casp(craw, casp, err) &&
+            !casp.geom_refs.empty()) {
+            // Pick LOD0 (the first/largest valid GEOM ref).
+            std::vector<uint8_t> graw;
+            assets::DecodedGeom best_geom;
+            for (const auto& gk : casp.geom_refs) {
+                assets::DecodedGeom g;
+                if (client_resman_.read(gk, graw, err) &&
+                    assets::decode_rcol_geom(graw, g, err) &&
+                    g.positions.size() > best_geom.positions.size() &&
+                    g.indices.size() >= 3) {
+                    best_geom = std::move(g);
+                    break; // LOD0 is listed first
+                }
+            }
+            if (!best_geom.positions.empty()) {
+                std::vector<GpuVertex> verts(best_geom.positions.size());
+                for (size_t i = 0; i < best_geom.positions.size(); ++i) {
+                    verts[i] = GpuVertex{
+                        best_geom.positions[i].x, best_geom.positions[i].y, best_geom.positions[i].z,
+                        best_geom.normals[i].x,   best_geom.normals[i].y,   best_geom.normals[i].z,
+                        best_geom.uvs[i].x,       best_geom.uvs[i].z,
+                    };
+                }
+                if (!gpu.upload_mesh(verts, best_geom.indices, mesh, err)) {
+                    mesh = {};
+                }
+            }
+        }
+    }
+    auto [ins, _] = casp_geom_cache_.emplace(casp_id, mesh);
+    return ins->second.vbuf ? &ins->second : nullptr;
 }
 
 const GpuTexture* LotAssetCache::get_or_load_texture(GpuRenderer& gpu, const core::TgiKey& key) {

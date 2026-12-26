@@ -24,6 +24,7 @@ struct LiveSimInfo {
     float y = 0.0f;
     float z = 0.0f;
     std::string aspiration;
+    std::vector<uint64_t> casp_parts; // Real saved Everyday CASP part IDs
 };
 
 struct LiveObjectInfo {
@@ -131,6 +132,24 @@ inline bool apply_snapshot_line(const std::string& raw_line, LiveSnapshot& pendi
         n.title = cols[2];
         n.body = cols[3];
         pending.notifications.push_back(std::move(n));
+    } else if (cols[0] == "SIMPARTS" && cols.size() >= 3) {
+        const uint64_t sid = std::strtoull(cols[1].c_str(), nullptr, 10);
+        for (auto& sim : pending.active_sims) {
+            if (sim.id != sid) continue;
+            sim.casp_parts.clear();
+            const std::string& csv = cols[2];
+            size_t s = 0;
+            while (s < csv.size()) {
+                const size_t c = csv.find(',', s);
+                const std::string tok = (c == std::string::npos) ? csv.substr(s) : csv.substr(s, c - s);
+                if (!tok.empty()) {
+                    sim.casp_parts.push_back(std::strtoull(tok.c_str(), nullptr, 16));
+                }
+                if (c == std::string::npos) break;
+                s = c + 1;
+            }
+            break;
+        }
     } else if (cols[0] == "SIM" && cols.size() >= 10) {
         LiveSimInfo sim{};
         sim.id = std::strtoull(cols[1].c_str(), nullptr, 10);

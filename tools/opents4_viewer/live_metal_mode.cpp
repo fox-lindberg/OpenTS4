@@ -372,18 +372,34 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 const auto& sim = live_snap.active_sims[i];
                 const bool is_sel = (i == hud.selected_sim_idx);
 
-                render::GpuDrawCall sdc{};
-                sdc.mesh = &cache.sim_body_mesh();
-                render::make_trs_matrix(sim.x, sim.y, sim.z, 0, 0, 0, 1, 1.0f, sdc.model);
-                if (!cache.has_real_sim_body()) {
-                    sdc.model[0] *= 0.45f;
-                    sdc.model[5] *= 1.70f;
-                    sdc.model[10] *= 0.32f;
+                bool drew_parts = false;
+                for (uint64_t part_id : sim.casp_parts) {
+                    const render::GpuMesh* pm = cache.get_or_load_casp_geom(gpu, part_id);
+                    if (!pm) continue;
+                    render::GpuDrawCall sdc{};
+                    sdc.mesh = pm;
+                    render::make_trs_matrix(sim.x, sim.y, sim.z, 0, 0, 0, 1, 1.0f, sdc.model);
+                    if (is_sel) { sdc.tint[0] = 0.95f; sdc.tint[1] = 0.72f; sdc.tint[2] = 0.86f; }
+                    else        { sdc.tint[0] = 0.84f; sdc.tint[1] = 0.74f; sdc.tint[2] = 0.66f; }
+                    sdc.tint[3] = 1.0f;
+                    sdc.double_sided = true;
+                    draws.push_back(sdc);
+                    drew_parts = true;
                 }
-                if (is_sel) { sdc.tint[0] = 0.95f; sdc.tint[1] = 0.65f; sdc.tint[2] = 0.88f; }
-                else        { sdc.tint[0] = 0.82f; sdc.tint[1] = 0.72f; sdc.tint[2] = 0.64f; }
-                sdc.tint[3] = 1.0f;
-                draws.push_back(sdc);
+                if (!drew_parts) {
+                    render::GpuDrawCall sdc{};
+                    sdc.mesh = &cache.sim_body_mesh();
+                    render::make_trs_matrix(sim.x, sim.y, sim.z, 0, 0, 0, 1, 1.0f, sdc.model);
+                    if (!cache.has_real_sim_body()) {
+                        sdc.model[0] *= 0.45f;
+                        sdc.model[5] *= 1.70f;
+                        sdc.model[10] *= 0.32f;
+                    }
+                    if (is_sel) { sdc.tint[0] = 0.95f; sdc.tint[1] = 0.65f; sdc.tint[2] = 0.88f; }
+                    else        { sdc.tint[0] = 0.82f; sdc.tint[1] = 0.72f; sdc.tint[2] = 0.64f; }
+                    sdc.tint[3] = 1.0f;
+                    draws.push_back(sdc);
+                }
 
                 render::GpuDrawCall pdc{};
                 pdc.mesh = &cache.plumbob_mesh();
