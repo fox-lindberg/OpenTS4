@@ -90,7 +90,8 @@ bool decode_vrtf(
 
     if (out_fmt.pos_offset < 0) {
         out_fmt.pos_offset = 0;
-        out_fmt.pos_type = 7;
+        // Single-element stride=12 VRTFs (e.g. [u=0,f=0,i=0,o=0]) store raw Float3 positions.
+        out_fmt.pos_type = (stride == 12) ? 2 : 7;
     }
     return true;
 }

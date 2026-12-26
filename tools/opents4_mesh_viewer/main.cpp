@@ -24,6 +24,7 @@
 #include "assets/resourceman.hpp"
 #include "render/camera.hpp"
 #include "render/shaded_mesh.hpp"
+#include "render/software_zbuf.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -236,16 +237,23 @@ int main(int argc, char** argv) {
     size_t mat_idx = 0;
     std::vector<opents4::assets::DecodedMatd> current_matds;
     opents4::render::OrbitCamera cam;
-    SDL_Texture* active_tex = nullptr;
+    std::vector<uint8_t> active_rgba;
+    int active_tex_w = 0;
+    int active_tex_h = 0;
+    bool active_tex_has_alpha = false;
+    SDL_Texture* fb_tex = nullptr;
+    int fb_w = 0;
+    int fb_h = 0;
+    opents4::render::SoftwareZBuffer zbuf;
     opents4::render::ShadeOptions shade_opts;
     std::string active_mat_info = "untextured";
-    bool alpha_blend = false;
+    bool alpha_blend = true;
 
     auto load_current_matd = [&]() {
-        if (active_tex) {
-            SDL_DestroyTexture(active_tex);
-            active_tex = nullptr;
-        }
+        active_rgba.clear();
+        active_tex_w = 0;
+        active_tex_h = 0;
+        active_tex_has_alpha = false;
         shade_opts.base_color = {0.72f, 0.82f, 0.92f};
         active_mat_info = "default";
 
@@ -263,16 +271,17 @@ int main(int argc, char** argv) {
                 opents4::assets::DdsHeader dh;
                 std::vector<uint8_t> rgba;
                 if (opents4::assets::decode_dds_rgba(tex_raw, dh, rgba, te)) {
-                    active_tex = SDL_CreateTexture(
-                        renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC,
-                        static_cast<int>(dh.width), static_cast<int>(dh.height));
-                    if (active_tex) {
-                        SDL_UpdateTexture(active_tex, nullptr, rgba.data(), static_cast<int>(dh.width * 4));
-                        SDL_SetTextureBlendMode(active_tex, alpha_blend ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
-                        shade_opts.base_color = {1.0f, 1.0f, 1.0f};
-                        active_mat_info = dh.fourcc + " " + std::to_string(dh.width) + "x" + std::to_string(dh.height)
-                                        + " (mat " + std::to_string(mat_idx + 1) + "/" + std::to_string(current_matds.size()) + ")";
+                    active_rgba = std::move(rgba);
+                    active_tex_w = static_cast<int>(dh.width);
+                    active_tex_h = static_cast<int>(dh.height);
+                    // Only treat DST5/alpha textures as cutout if they actually carry transparent pixels.
+                    for (size_t p = 3; p < active_rgba.size(); p += 4) {
+                        if (active_rgba[p] < 128) { active_tex_has_alpha = true; break; }
                     }
+                    shade_opts.base_color = {1.0f, 1.0f, 1.0f};
+                    active_mat_info = dh.fourcc + " " + std::to_string(dh.width) + "x" + std::to_string(dh.height)
+                                    + (active_tex_has_alpha ? " [cutout]" : "")
+                                    + " (mat " + std::to_string(mat_idx + 1) + "/" + std::to_string(current_matds.size()) + ")";
                 }
             }
         }
@@ -318,7 +327,6 @@ int main(int argc, char** argv) {
     bool use_textures = true;
     bool auto_spin = true;
     std::vector<opents4::render::ShadedTriangle> tris;
-    std::vector<SDL_Vertex> verts;
 
     while (running) {
         SDL_Event ev;
@@ -333,9 +341,6 @@ int main(int argc, char** argv) {
                 else if (ev.key.key == SDLK_T) { use_textures = !use_textures; }
                 else if (ev.key.key == SDLK_A) {
                     alpha_blend = !alpha_blend;
-                    if (active_tex) {
-                        SDL_SetTextureBlendMode(active_tex, alpha_blend ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
-                    }
                 }
                 else if (ev.key.key == SDLK_M && !current_matds.empty()) {
                     mat_idx = (mat_idx + 1) % current_matds.size();
@@ -366,26 +371,34 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 18, 22, 30, 255);
         SDL_RenderClear(renderer);
 
-        // Draw depth-sorted flat-shaded (and optionally DST-textured) 3D triangles.
+        // Draw through real per-pixel float32 Z-buffer (fixes all overlap artifacts + UV wrap + cutout).
+        if (rw != fb_w || rh != fb_h || !fb_tex) {
+            if (fb_tex) SDL_DestroyTexture(fb_tex);
+            fb_w = rw;
+            fb_h = rh;
+            fb_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, fb_w, fb_h);
+            zbuf.resize(fb_w, fb_h);
+        }
+        zbuf.clear(18, 22, 30, 255);
+
         const auto& mesh = decoded[idx].second;
-        SDL_Texture* tex = (use_textures && active_tex) ? active_tex : nullptr;
+        opents4::render::RgbaTextureView tex_view{};
+        const opents4::render::RgbaTextureView* tex_ptr = nullptr;
+        if (use_textures && !active_rgba.empty()) {
+            tex_view.pixels = active_rgba.data();
+            tex_view.width = active_tex_w;
+            tex_view.height = active_tex_h;
+            tex_view.alpha_cutout = alpha_blend && active_tex_has_alpha;
+            tex_ptr = &tex_view;
+        }
         opents4::render::build_shaded_triangles(
             mesh.positions, mesh.indices, cam, fw, fh, shade_opts, tris, &mesh.uvs);
-        verts.clear();
-        verts.reserve(tris.size() * 3);
         for (const auto& t : tris) {
-            const SDL_FColor col{
-                static_cast<float>(t.r) / 255.0f,
-                static_cast<float>(t.g) / 255.0f,
-                static_cast<float>(t.b) / 255.0f,
-                1.0f,
-            };
-            verts.push_back(SDL_Vertex{{t.x0, t.y0}, col, {t.u0, t.v0}});
-            verts.push_back(SDL_Vertex{{t.x1, t.y1}, col, {t.u1, t.v1}});
-            verts.push_back(SDL_Vertex{{t.x2, t.y2}, col, {t.u2, t.v2}});
+            zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tex_ptr);
         }
-        if (!verts.empty()) {
-            SDL_RenderGeometry(renderer, tex, verts.data(), static_cast<int>(verts.size()), nullptr, 0);
+        if (fb_tex) {
+            SDL_UpdateTexture(fb_tex, nullptr, zbuf.pixels(), zbuf.pitch_bytes());
+            SDL_RenderTexture(renderer, fb_tex, nullptr, nullptr);
         }
 
         if (show_wire) {
@@ -421,8 +434,8 @@ int main(int argc, char** argv) {
         SDL_Delay(16);
     }
 
-    if (active_tex) {
-        SDL_DestroyTexture(active_tex);
+    if (fb_tex) {
+        SDL_DestroyTexture(fb_tex);
     }
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
