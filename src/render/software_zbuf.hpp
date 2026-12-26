@@ -53,7 +53,8 @@ public:
         const ShadedTriangle& tri,
         float z0, float z1, float z2,
         const RgbaTextureView* tex = nullptr,
-        const core::Vec3& base_color = {1.0f, 1.0f, 1.0f}
+        const core::Vec3& base_color = {1.0f, 1.0f, 1.0f},
+        bool cull_backfaces = false
     ) {
         if (width_ <= 0 || height_ <= 0) return;
         if (z0 <= 0.001f || z1 <= 0.001f || z2 <= 0.001f) return;
@@ -70,6 +71,7 @@ public:
         if (x0 > x1 || y0 > y1) return;
 
         const float denom = (tri.y1 - tri.y2) * (tri.x0 - tri.x2) + (tri.x2 - tri.x1) * (tri.y0 - tri.y2);
+        if (cull_backfaces && denom >= 0.0f) return;
         if (std::fabs(denom) < 1e-5f) return;
         const float inv_denom = 1.0f / denom;
 

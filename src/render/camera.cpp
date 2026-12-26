@@ -35,7 +35,7 @@ void OrbitCamera::orbit(float delta_yaw, float delta_pitch) noexcept {
 }
 
 void OrbitCamera::zoom(float delta) noexcept {
-    distance = std::clamp(distance + delta, 3.0f, 80.0f);
+    distance = std::clamp(distance + delta, 0.5f, 80.0f);
 }
 
 core::Vec3 OrbitCamera::eye_position() const noexcept {

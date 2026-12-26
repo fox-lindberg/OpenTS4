@@ -386,6 +386,7 @@ int main(int argc, char** argv) {
     bool show_wire = false;
     bool use_textures = true;
     bool auto_spin = true;
+    bool cull_backfaces = false;
     int submesh_filter = -1; // -1 = all submeshes, 0..N-1 = isolate one group/geo_state
     std::vector<opents4::render::ShadedTriangle> tris;
 
@@ -402,6 +403,7 @@ int main(int argc, char** argv) {
                     submesh_filter = (submesh_filter + 1 >= static_cast<int>(current_submeshes.size())) ? -1 : (submesh_filter + 1);
                 }
                 else if (ev.key.key == SDLK_W) { show_wire = !show_wire; }
+                else if (ev.key.key == SDLK_B) { cull_backfaces = !cull_backfaces; }
                 else if (ev.key.key == SDLK_T) { use_textures = !use_textures; }
                 else if (ev.key.key == SDLK_A) {
                     alpha_blend = !alpha_blend;
@@ -467,7 +469,7 @@ int main(int argc, char** argv) {
                 opents4::render::build_shaded_triangles(
                     sr.mesh.positions, sr.mesh.indices, cam, zfw, zfh, sr.shade, tris, &sr.mesh.uvs);
                 for (const auto& t : tris) {
-                    zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tp, sr.shade.base_color);
+                    zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tp, sr.shade.base_color, cull_backfaces);
                 }
             }
         } else {
@@ -483,7 +485,7 @@ int main(int argc, char** argv) {
             opents4::render::build_shaded_triangles(
                 mesh.positions, mesh.indices, cam, zfw, zfh, shade_opts, tris, &mesh.uvs);
             for (const auto& t : tris) {
-                zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tex_ptr, shade_opts.base_color);
+                zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tex_ptr, shade_opts.base_color, cull_backfaces);
             }
         }
         if (fb_tex) {
@@ -518,7 +520,7 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 150, 180, 210, 255);
         SDL_RenderDebugText(
             renderer, 12.0f, 26.0f,
-            "Left/Right: model | M: swatch | G: group | A: alpha | T: tex | W: wire | S: spin");
+            "Left/Right: model | M: swatch | G: group | B: cull | A: alpha | T: tex | W: wire | S: spin");
 
         SDL_RenderPresent(renderer);
         SDL_Delay(16);
