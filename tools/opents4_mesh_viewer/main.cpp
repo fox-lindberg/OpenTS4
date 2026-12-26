@@ -233,9 +233,19 @@ int main(int argc, char** argv) {
         }
     }
 
+    struct SubmeshRender {
+        opents4::assets::DecodedMesh mesh;
+        std::vector<uint8_t> rgba;
+        int tex_w = 0;
+        int tex_h = 0;
+        bool has_alpha = false;
+        opents4::render::ShadeOptions shade{};
+    };
+
     size_t idx = 0;
     size_t mat_idx = 0;
     std::vector<opents4::assets::DecodedMatd> current_matds;
+    std::vector<SubmeshRender> current_submeshes;
     opents4::render::OrbitCamera cam;
     std::vector<uint8_t> active_rgba;
     int active_tex_w = 0;
@@ -249,20 +259,21 @@ int main(int argc, char** argv) {
     std::string active_mat_info = "untextured";
     bool alpha_blend = true;
 
-    auto load_current_matd = [&]() {
-        active_rgba.clear();
-        active_tex_w = 0;
-        active_tex_h = 0;
-        active_tex_has_alpha = false;
-        shade_opts.base_color = {0.72f, 0.82f, 0.92f};
-        active_mat_info = "default";
+    auto decode_matd_into = [&](const opents4::assets::DecodedMatd& md,
+                                std::vector<uint8_t>& out_rgba, int& out_w, int& out_h,
+                                bool& out_alpha, opents4::render::ShadeOptions& out_shade,
+                                std::string& out_label) {
+        out_rgba.clear();
+        out_w = 0;
+        out_h = 0;
+        out_alpha = false;
+        out_shade.base_color = {0.72f, 0.82f, 0.92f};
+        out_label = "default";
 
-        if (current_matds.empty()) return;
-        const auto& md = current_matds[mat_idx % current_matds.size()];
         if (md.has_diffuse_color &&
             (md.diffuse_color.x > 0.02f || md.diffuse_color.y > 0.02f || md.diffuse_color.z > 0.02f)) {
-            shade_opts.base_color = md.diffuse_color;
-            active_mat_info = "tint";
+            out_shade.base_color = md.diffuse_color;
+            out_label = "tint";
         }
         if (md.has_diffuse_map && has_client_resman) {
             std::vector<uint8_t> tex_raw;
@@ -271,20 +282,33 @@ int main(int argc, char** argv) {
                 opents4::assets::DdsHeader dh;
                 std::vector<uint8_t> rgba;
                 if (opents4::assets::decode_dds_rgba(tex_raw, dh, rgba, te)) {
-                    active_rgba = std::move(rgba);
-                    active_tex_w = static_cast<int>(dh.width);
-                    active_tex_h = static_cast<int>(dh.height);
-                    // Only treat DST5/alpha textures as cutout if they actually carry transparent pixels.
-                    for (size_t p = 3; p < active_rgba.size(); p += 4) {
-                        if (active_rgba[p] < 128) { active_tex_has_alpha = true; break; }
+                    out_rgba = std::move(rgba);
+                    out_w = static_cast<int>(dh.width);
+                    out_h = static_cast<int>(dh.height);
+                    for (size_t p = 3; p < out_rgba.size(); p += 4) {
+                        if (out_rgba[p] < 128) { out_alpha = true; break; }
                     }
-                    shade_opts.base_color = {1.0f, 1.0f, 1.0f};
-                    active_mat_info = dh.fourcc + " " + std::to_string(dh.width) + "x" + std::to_string(dh.height)
-                                    + (active_tex_has_alpha ? " [cutout]" : "")
-                                    + " (mat " + std::to_string(mat_idx + 1) + "/" + std::to_string(current_matds.size()) + ")";
+                    out_shade.base_color = {1.0f, 1.0f, 1.0f};
+                    out_label = dh.fourcc + " " + std::to_string(dh.width) + "x" + std::to_string(dh.height)
+                              + (out_alpha ? " [cutout]" : "");
                 }
             }
         }
+    };
+
+    auto load_current_matd = [&]() {
+        active_rgba.clear();
+        active_tex_w = 0;
+        active_tex_h = 0;
+        active_tex_has_alpha = false;
+        shade_opts.base_color = {0.72f, 0.82f, 0.92f};
+        active_mat_info = "default";
+        if (current_matds.empty()) return;
+        std::string lbl;
+        decode_matd_into(current_matds[mat_idx % current_matds.size()],
+                         active_rgba, active_tex_w, active_tex_h, active_tex_has_alpha, shade_opts, lbl);
+        active_mat_info = lbl + " (mat " + std::to_string(mat_idx + 1) + "/" + std::to_string(current_matds.size())
+                        + ", submeshes=" + std::to_string(current_submeshes.size()) + ")";
     };
 
     auto frame_current = [&]() {
@@ -293,6 +317,7 @@ int main(int argc, char** argv) {
         cam.distance = m.radius * 3.2f;
 
         current_matds.clear();
+        current_submeshes.clear();
         mat_idx = 0;
         std::vector<uint8_t> raw;
         std::string re;
@@ -307,6 +332,27 @@ int main(int argc, char** argv) {
                         rcol.external_refs(), md, me) &&
                     (md.has_diffuse_map || md.has_diffuse_color)) {
                     current_matds.push_back(std::move(md));
+                }
+            }
+            // Decode ALL submeshes in this MODL, each paired with its own nearest MATD.
+            std::vector<opents4::assets::DecodedMesh> subs;
+            std::string se;
+            if (opents4::assets::decode_rcol_submeshes(raw, subs, se)) {
+                for (auto& sm : subs) {
+                    SubmeshRender sr{};
+                    if (sm.matd_chunk_index >= 0 &&
+                        static_cast<size_t>(sm.matd_chunk_index) < rcol.chunks().size()) {
+                        const auto& mch = rcol.chunks()[static_cast<size_t>(sm.matd_chunk_index)];
+                        opents4::assets::DecodedMatd md;
+                        std::string me, lbl;
+                        if (opents4::assets::decode_matd_chunk(
+                                std::span<const uint8_t>(raw).subspan(mch.position, mch.length),
+                                rcol.external_refs(), md, me)) {
+                            decode_matd_into(md, sr.rgba, sr.tex_w, sr.tex_h, sr.has_alpha, sr.shade, lbl);
+                        }
+                    }
+                    sr.mesh = std::move(sm);
+                    current_submeshes.push_back(std::move(sr));
                 }
             }
         }
@@ -382,19 +428,39 @@ int main(int argc, char** argv) {
         zbuf.clear(18, 22, 30, 255);
 
         const auto& mesh = decoded[idx].second;
-        opents4::render::RgbaTextureView tex_view{};
-        const opents4::render::RgbaTextureView* tex_ptr = nullptr;
-        if (use_textures && !active_rgba.empty()) {
-            tex_view.pixels = active_rgba.data();
-            tex_view.width = active_tex_w;
-            tex_view.height = active_tex_h;
-            tex_view.alpha_cutout = alpha_blend && active_tex_has_alpha;
-            tex_ptr = &tex_view;
-        }
-        opents4::render::build_shaded_triangles(
-            mesh.positions, mesh.indices, cam, fw, fh, shade_opts, tris, &mesh.uvs);
-        for (const auto& t : tris) {
-            zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tex_ptr);
+        if (current_submeshes.size() > 1 && mat_idx == 0) {
+            // Render EVERY submesh together with its own MATD diffuse texture!
+            for (const auto& sr : current_submeshes) {
+                opents4::render::RgbaTextureView tv{};
+                const opents4::render::RgbaTextureView* tp = nullptr;
+                if (use_textures && !sr.rgba.empty()) {
+                    tv.pixels = sr.rgba.data();
+                    tv.width = sr.tex_w;
+                    tv.height = sr.tex_h;
+                    tv.alpha_cutout = alpha_blend && sr.has_alpha;
+                    tp = &tv;
+                }
+                opents4::render::build_shaded_triangles(
+                    sr.mesh.positions, sr.mesh.indices, cam, fw, fh, sr.shade, tris, &sr.mesh.uvs);
+                for (const auto& t : tris) {
+                    zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tp);
+                }
+            }
+        } else {
+            opents4::render::RgbaTextureView tex_view{};
+            const opents4::render::RgbaTextureView* tex_ptr = nullptr;
+            if (use_textures && !active_rgba.empty()) {
+                tex_view.pixels = active_rgba.data();
+                tex_view.width = active_tex_w;
+                tex_view.height = active_tex_h;
+                tex_view.alpha_cutout = alpha_blend && active_tex_has_alpha;
+                tex_ptr = &tex_view;
+            }
+            opents4::render::build_shaded_triangles(
+                mesh.positions, mesh.indices, cam, fw, fh, shade_opts, tris, &mesh.uvs);
+            for (const auto& t : tris) {
+                zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tex_ptr);
+            }
         }
         if (fb_tex) {
             SDL_UpdateTexture(fb_tex, nullptr, zbuf.pixels(), zbuf.pitch_bytes());

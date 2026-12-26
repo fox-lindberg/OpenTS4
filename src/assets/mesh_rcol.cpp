@@ -222,6 +222,133 @@ bool decode_ibuf_indices(
     return true;
 }
 
+bool decode_rcol_submeshes(
+    std::span<const uint8_t> rcol_data,
+    std::vector<DecodedMesh>& out_submeshes,
+    std::string& error
+) {
+    out_submeshes.clear();
+    RcolFile rcol;
+    if (!rcol.parse(rcol_data, error)) {
+        return false;
+    }
+
+    bool has_vrtf = false;
+    VertexFormat cur_fmt{};
+    const auto& chunks = rcol.chunks();
+
+    // Helper: compute AABB and bounding sphere for a decoded mesh.
+    auto compute_bounds = [](DecodedMesh& m) {
+        core::Vec3 mn{
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max(),
+        };
+        core::Vec3 mx{
+            std::numeric_limits<float>::lowest(),
+            std::numeric_limits<float>::lowest(),
+            std::numeric_limits<float>::lowest(),
+        };
+        for (const auto& p : m.positions) {
+            mn.x = std::min(mn.x, p.x); mn.y = std::min(mn.y, p.y); mn.z = std::min(mn.z, p.z);
+            mx.x = std::max(mx.x, p.x); mx.y = std::max(mx.y, p.y); mx.z = std::max(mx.z, p.z);
+        }
+        m.min_bounds = mn;
+        m.max_bounds = mx;
+        m.center = (mn + mx) * 0.5f;
+        m.radius = std::max(0.05f, (mx - mn).length() * 0.5f);
+    };
+
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        const auto span = rcol_data.subspan(chunks[i].position, chunks[i].length);
+        const std::string tag = chunks[i].tag_string();
+
+        if (tag == "VRTF") {
+            VertexFormat parsed{};
+            std::string fe;
+            if (decode_vrtf(span, parsed, fe)) {
+                cur_fmt = parsed;
+                has_vrtf = true;
+            }
+            continue;
+        }
+
+        if (tag != "VBUF") continue;
+        if (i + 1 >= chunks.size() || chunks[i + 1].tag_string() != "IBUF") continue;
+        const auto ib_span = rcol_data.subspan(chunks[i + 1].position, chunks[i + 1].length);
+
+        // Skip tiny untyped dropshadow planes when a VRTF-backed mesh is present.
+        if (!has_vrtf) continue;
+
+        VertexFormat fmt = cur_fmt;
+        std::vector<core::Vec3> positions;
+        std::vector<core::Vec2> uvs;
+        std::vector<uint32_t> indices;
+        std::string ve, ie;
+        if (!decode_vbuf_with_format(span, fmt, positions, uvs, ve) ||
+            !decode_ibuf_indices(ib_span, indices, ie)) {
+            continue;
+        }
+
+        const uint32_t vmax = static_cast<uint32_t>(positions.size());
+        std::vector<uint32_t> valid_indices;
+        valid_indices.reserve(indices.size());
+        for (size_t k = 0; k + 2 < indices.size(); k += 3) {
+            const uint32_t i0 = indices[k + 0];
+            const uint32_t i1 = indices[k + 1];
+            const uint32_t i2 = indices[k + 2];
+            if (i0 < vmax && i1 < vmax && i2 < vmax) {
+                valid_indices.push_back(i0);
+                valid_indices.push_back(i1);
+                valid_indices.push_back(i2);
+            }
+        }
+        if (valid_indices.empty()) continue;
+
+        // Pair with the nearest MATD chunk after IBUF (fallback: nearest before VBUF).
+        int matd_idx = -1;
+        for (size_t j = i + 2; j < chunks.size(); ++j) {
+            const std::string jt = chunks[j].tag_string();
+            if (jt == "VBUF" || jt == "VRTF") break;
+            if (jt == "MATD" && chunks[j].length >= 44) {
+                matd_idx = static_cast<int>(j);
+                break;
+            }
+        }
+        if (matd_idx < 0) {
+            for (int j = static_cast<int>(i) - 1; j >= 0; --j) {
+                const std::string jt = chunks[static_cast<size_t>(j)].tag_string();
+                if (jt == "VBUF") break;
+                if (jt == "MATD" && chunks[static_cast<size_t>(j)].length >= 44) {
+                    matd_idx = j;
+                    break;
+                }
+            }
+        }
+
+        DecodedMesh m{};
+        m.positions = std::move(positions);
+        m.uvs = std::move(uvs);
+        m.indices = std::move(valid_indices);
+        m.stride = fmt.stride;
+        m.matd_chunk_index = matd_idx;
+        compute_bounds(m);
+        out_submeshes.push_back(std::move(m));
+    }
+
+    if (out_submeshes.empty()) {
+        // Fallback to single legacy mesh decode (e.g. stride=8 MODLs with no VRTF).
+        DecodedMesh fallback;
+        if (decode_rcol_mesh(rcol_data, fallback, error)) {
+            out_submeshes.push_back(std::move(fallback));
+            return true;
+        }
+        error = "No decodable submeshes found in RCOL";
+        return false;
+    }
+    return true;
+}
+
 bool decode_rcol_mesh(
     std::span<const uint8_t> rcol_data,
     DecodedMesh& out_mesh,

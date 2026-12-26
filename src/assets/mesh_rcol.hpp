@@ -32,11 +32,21 @@ struct DecodedMesh {
     std::vector<core::Vec2> uvs;
     std::vector<uint32_t> indices; // Triangle list (multiple of 3)
     uint32_t stride = 8;
+    int matd_chunk_index = -1;     // Nearest MATD chunk index inside the parent RCOL (-1 if none)
     core::Vec3 min_bounds{};
     core::Vec3 max_bounds{};
     core::Vec3 center{};
     float radius = 1.0f;
 };
+
+// Decode ALL valid VRTF/VBUF/IBUF submeshes from a MODL/MLOD RCOL payload, each
+// paired with its closest MATD chunk index so multi-material objects (plate + food,
+// archway stone + wood, cottage brick + roof + ivy) render every part with its own texture.
+[[nodiscard]] bool decode_rcol_submeshes(
+    std::span<const uint8_t> rcol_data,
+    std::vector<DecodedMesh>& out_submeshes,
+    std::string& error
+);
 
 // Parse a VRTF (vertex format declaration) chunk to get vertex stride, position offset, and UV offset.
 [[nodiscard]] bool decode_vrtf(
