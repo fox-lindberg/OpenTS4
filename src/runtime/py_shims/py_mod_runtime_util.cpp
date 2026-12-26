@@ -177,7 +177,31 @@ PyModuleDef g_lot_mod = {
 PyMODINIT_FUNC PyInit__lot(void) {
     PyObject* mod = PyModule_Create(&g_lot_mod);
     if (!mod) return nullptr;
-    PyRun_SimpleString("class _O4Lot:\n    def __init__(self, *a, **k): pass\n");
+    PyRun_SimpleString(
+        "class _O4Lot:\n"
+        "    min_level = 0\n"
+        "    max_level = 3\n"
+        "    lot_id = 0\n"
+        "    owner_household_id = 0\n"
+        "    front_side = 0\n"
+        "    size_x = 20.0\n"
+        "    size_z = 20.0\n"
+        "    corners = ()\n"
+        "    furnished_lot_value = 0\n"
+        "    unfurnished_lot_value = 0\n"
+        "    position = None\n"
+        "    orientation = None\n"
+        "    size = None\n"
+        "    center = None\n"
+        "    lot_levels = {}\n"
+        "    def __init__(self, *a, **k): pass\n"
+        "    def is_position_on_lot(self, pos, *a, **k): return True\n"
+        "    def convert_to_lot_coordinates(self, pos, *a, **k): return pos\n"
+        "    def convert_from_lot_coordinates(self, pos, *a, **k): return pos\n"
+        "    def set_front_side(self, side): self.front_side = side\n"
+        "    def get_front_side(self): return self.front_side\n"
+        "    def get_lot_level_height(self, level): return float(level) * 3.0\n"
+    );
     PyObject* m = PyImport_AddModule("__main__");
     if (m) {
         PyObject* cls = PyObject_GetAttrString(m, "_O4Lot");
