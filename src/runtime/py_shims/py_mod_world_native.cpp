@@ -276,7 +276,6 @@ PyMODINIT_FUNC PyInit__pathing(void) {
     if (PyObject* c = make_stub_type("Location")) PyModule_AddObject(mod, "Location", c);
     if (PyObject* c = make_stub_type("PathNode")) PyModule_AddObject(mod, "PathNode", c);
     if (PyObject* c = make_stub_type("PathNodeList")) PyModule_AddObject(mod, "PathNodeList", c);
-    if (PyObject* c = make_stub_type("PathPlanContext")) PyModule_AddObject(mod, "PathPlanContext", c);
     PyRun_SimpleString(
         "class _O4RoutingContext:\n"
         "    def __init__(self, agent_id=0, *a, **k):\n"
@@ -301,7 +300,11 @@ PyMODINIT_FUNC PyInit__pathing(void) {
         "        return c\n"
     );
     if (PyObject* mm = PyImport_AddModule("__main__")) {
-        if (PyObject* c = PyObject_GetAttrString(mm, "_O4RoutingContext")) PyModule_AddObject(mod, "RoutingContext", c);
+        if (PyObject* c = PyObject_GetAttrString(mm, "_O4RoutingContext")) {
+            Py_INCREF(c);
+            PyModule_AddObject(mod, "PathPlanContext", c);
+            PyModule_AddObject(mod, "RoutingContext", c);
+        }
     }
     if (PyObject* c = make_stub_type("SurfaceIdentifier")) PyModule_AddObject(mod, "SurfaceIdentifier", c);
     if (PyObject* c = make_stub_type("connectivity_handle")) PyModule_AddObject(mod, "connectivity_handle", c);
