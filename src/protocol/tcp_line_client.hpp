@@ -46,6 +46,14 @@ public:
 
     [[nodiscard]] bool is_connected() const noexcept { return fd_ >= 0; }
 
+    // Send a single newline-terminated command to the server (two-way IPC).
+    bool send_line(const std::string& line) {
+        if (fd_ < 0) return false;
+        const std::string payload = line + "\n";
+        const ssize_t sent = ::send(fd_, payload.data(), payload.size(), 0);
+        return sent == static_cast<ssize_t>(payload.size());
+    }
+
     void close() {
         if (fd_ >= 0) {
             ::close(fd_);

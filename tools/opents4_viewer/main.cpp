@@ -13,6 +13,7 @@
 //   --connect : TCP port served by opents4_pyboot --serve-port
 //   Esc / Q   : quit
 
+#include "live_metal_mode.hpp"
 #include "protocol/live_snapshot.hpp"
 #include "protocol/omega_bus.hpp"
 #include "protocol/proto_wire.hpp"
@@ -91,11 +92,28 @@ void draw_box_3d(
 
 int main(int argc, char** argv) {
     int connect_port = 0;
+    std::string app_dir = "/Applications/EA Games/The Sims 4.app/Contents";
+    std::string packs_dir;
+    bool legacy_wireframe = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--connect" && i + 1 < argc) {
             connect_port = std::stoi(argv[++i]);
+        } else if (arg == "--app-dir" && i + 1 < argc) {
+            app_dir = argv[++i];
+        } else if (arg == "--packs-dir" && i + 1 < argc) {
+            packs_dir = argv[++i];
+        } else if (arg == "--wireframe") {
+            legacy_wireframe = true;
         }
+    }
+
+    if (connect_port > 0 && !legacy_wireframe) {
+        opents4::viewer::LiveMetalOptions opts{};
+        opts.connect_port = connect_port;
+        opts.app_dir = app_dir;
+        opts.packs_dir = packs_dir;
+        return opents4::viewer::run_live_metal_viewer(opts);
     }
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {

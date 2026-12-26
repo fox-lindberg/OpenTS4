@@ -889,10 +889,10 @@ int main(int argc, char** argv) {
                                 sum_x += px;
                                 sum_z += pz;
                                 ++obj_count;
-                                if (obj_count >= 500) break;
+                                if (obj_count >= 800) break;
                             }
                         }
-                        if (obj_count >= 500) break;
+                        if (obj_count >= 800) break;
                     }
                     py_list << "]\n";
                     if (obj_count > 0) {
@@ -925,9 +925,35 @@ int main(int argc, char** argv) {
             "while True:\n"
             "    _conn, _addr = _srv.accept()\n"
             "    print('[LIVE SERVER] Viewer connected from', _addr, flush=True)\n"
-            "    _t0 = _o4_t.time()\n"
+            "    _conn.setblocking(False)\n"
+            "    _cmd_buf = ''\n"
+            "    _o4_clock_speed = 1\n"
+            "    _o4_sim_t = 0.0\n"
+            "    _o4_last_t = _o4_t.time()\n"
             "    try:\n"
             "        while True:\n"
+            "            try:\n"
+            "                _chunk = _conn.recv(4096)\n"
+            "                if _chunk == b'':\n"
+            "                    break\n"
+            "                _cmd_buf += _chunk.decode('utf-8', 'ignore')\n"
+            "                while '\\n' in _cmd_buf:\n"
+            "                    _cmdline, _cmd_buf = _cmd_buf.split('\\n', 1)\n"
+            "                    _parts = _cmdline.strip().split('\\t')\n"
+            "                    if _parts and _parts[0] == 'SPEED' and len(_parts) >= 2:\n"
+            "                        try:\n"
+            "                            _o4_clock_speed = max(0, min(3, int(_parts[1])))\n"
+            "                            print('[LIVE CMD] clock_speed ->', _o4_clock_speed, flush=True)\n"
+            "                        except ValueError: pass\n"
+            "                    elif _parts and _parts[0] == 'SELECT_SIM' and len(_parts) >= 2:\n"
+            "                        print('[LIVE CMD] select_sim ->', _parts[1], flush=True)\n"
+            "            except BlockingIOError:\n"
+            "                pass\n"
+            "            _now_t = _o4_t.time()\n"
+            "            _dt = min(0.5, _now_t - _o4_last_t)\n"
+            "            _o4_last_t = _now_t\n"
+            "            _speed_mul = (0.0, 1.0, 2.0, 4.0)[_o4_clock_speed]\n"
+            "            _o4_sim_t += _dt * _speed_mul\n"
             "            _z = _o4_s.current_zone()\n"
             "            _hh = _o4_s.active_household()\n"
             "            _sm = _o4_s.sim_info_manager()\n"
@@ -940,16 +966,15 @@ int main(int argc, char** argv) {
             "                _zs_name, _zid, _hh_name.replace('\\t', ' '),\n"
             "                len(_hm) if _hm else 0, len(_sm) if _sm else 0,\n"
             "                getattr(_z, 'world_id', 0) if _z else 0,\n"
-            "                getattr(_z, 'lot_id', 0) if _z else 0, 1)]\n"
-            "            for _oid, _oguid, _ox, _oy, _oz, _olv, _osc, _qx, _qy, _qz, _qw in _o4_lot_objs[:400]:\n"
+            "                getattr(_z, 'lot_id', 0) if _z else 0, _o4_clock_speed)]\n"
+            "            for _oid, _oguid, _ox, _oy, _oz, _olv, _osc, _qx, _qy, _qz, _qw in _o4_lot_objs[:800]:\n"
             "                _lines.append('OBJ\\t%d\\t%d\\t%.3f\\t%.3f\\t%.3f\\t%d\\t%.2f\\t%.4f\\t%.4f\\t%.4f\\t%.4f' % (\n"
             "                    _oid, _oguid, _ox, _oy, _oz, _olv, _osc, _qx, _qy, _qz, _qw))\n"
-            "            _elapsed = _o4_t.time() - _t0\n"
             "            if _hh is not None:\n"
             "                _sims = list(_hh)\n"
             "                _cnt = max(1, len(_sims))\n"
             "                for _i, _si in enumerate(_sims):\n"
-            "                    _ang = (2.0 * _o4_math.pi * _i / _cnt) + _elapsed * 0.12\n"
+            "                    _ang = (2.0 * _o4_math.pi * _i / _cnt) + _o4_sim_t * 0.12\n"
             "                    _x = _o4_lot_cx + _o4_math.cos(_ang) * 4.5\n"
             "                    _zpos = _o4_lot_cz + _o4_math.sin(_ang) * 4.5\n"
             "                    _asp = getattr(_si, 'primary_aspiration', None)\n"

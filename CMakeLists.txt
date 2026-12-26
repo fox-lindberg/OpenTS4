@@ -141,12 +141,14 @@ if(SDL3_FOUND)
     # Hardware-accelerated SDL_GPU (Metal) renderer library shared by viewers.
     add_library(opents4_gpu STATIC
         src/render/gpu_renderer.cpp
+        src/render/lot_asset_cache.cpp
     )
     target_include_directories(opents4_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_link_libraries(opents4_gpu PUBLIC opents4_render opents4_core SDL3::SDL3 PRIVATE opents4_warnings)
+    target_link_libraries(opents4_gpu PUBLIC opents4_render opents4_assets opents4_core SDL3::SDL3 PRIVATE opents4_warnings)
 
     add_executable(opents4_viewer
         tools/opents4_viewer/main.cpp
+        tools/opents4_viewer/live_metal_mode.cpp
     )
     target_link_libraries(opents4_viewer PRIVATE opents4_gpu opents4_assets opents4_render opents4_sim opents4_world opents4_protocol opents4_core SDL3::SDL3 opents4_warnings)
 
