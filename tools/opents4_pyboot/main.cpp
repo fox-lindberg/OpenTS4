@@ -25,6 +25,7 @@ constexpr uint32_t kSaveGameDataType = 0x0000000Du;
 
 int main(int argc, char** argv) {
     std::string app_dir;
+    std::string packs_dir;
     std::string user_dir;
     std::string save_path;
     std::string exec_file;
@@ -35,6 +36,8 @@ int main(int argc, char** argv) {
         const std::string arg = argv[i];
         if (arg == "--app-dir" && i + 1 < argc) {
             app_dir = argv[++i];
+        } else if (arg == "--packs-dir" && i + 1 < argc) {
+            packs_dir = argv[++i];
         } else if (arg == "--user-dir" && i + 1 < argc) {
             user_dir = argv[++i];
         } else if (arg == "--save" && i + 1 < argc) {
@@ -48,6 +51,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--help") {
             std::cout << "Usage: " << argv[0]
                       << " --app-dir <The Sims 4.app/Contents>"
+                      << " [--packs-dir <The Sims 4 Packs>]"
                       << " [--user-dir <TS4UserData>] [--mount-mods] [--boot-services]"
                       << " [--exec-file <script.py>] [--save <Slot_*.save>]\n";
             return 0;
@@ -62,6 +66,7 @@ int main(int argc, char** argv) {
     opents4::runtime::EngineHost host;
     opents4::runtime::EngineMountOptions mount_opts;
     mount_opts.app_contents_dir = app_dir;
+    mount_opts.packs_dir = packs_dir;
     mount_opts.user_data_dir = user_dir;
     mount_opts.mount_mods = mount_mods;
     std::string mount_summary;

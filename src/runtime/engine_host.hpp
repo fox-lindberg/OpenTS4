@@ -20,6 +20,7 @@ namespace opents4::runtime {
 
 struct EngineMountOptions {
     std::filesystem::path app_contents_dir;   // e.g. ".../The Sims 4.app/Contents"
+    std::filesystem::path packs_dir;          // e.g. ".../The Sims 4 Packs" (optional DLC tuning)
     std::filesystem::path user_data_dir;      // e.g. ".../Documents/Electronic Arts/The Sims 4"
     bool mount_mods = false;                  // When true, parse Mods/Resource.cfg.
     std::string locale = "ENG_US";            // Used to locate Strings_<locale>.package.

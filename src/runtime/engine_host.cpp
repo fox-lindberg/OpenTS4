@@ -6,6 +6,7 @@
 #include "core/hash.hpp"
 #include "core/trace.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iomanip>
 #include <sstream>
@@ -129,6 +130,36 @@ bool EngineHost::mount_game_data(const EngineMountOptions& opts, std::string& su
         }
     } else {
         core::log_warn("assets", stbl_err);
+    }
+
+    // 2.5. Optionally mount DLC pack simulation packages via each pack's ResourceSimulation.cfg.
+    if (!opts.packs_dir.empty()) {
+        std::error_code ec;
+        if (std::filesystem::exists(opts.packs_dir, ec) && std::filesystem::is_directory(opts.packs_dir, ec)) {
+            std::vector<std::filesystem::path> pack_dirs;
+            for (const auto& entry : std::filesystem::directory_iterator(opts.packs_dir, ec)) {
+                if (entry.is_directory()) {
+                    pack_dirs.push_back(entry.path());
+                }
+            }
+            std::sort(pack_dirs.begin(), pack_dirs.end());
+            size_t packs_mounted = 0;
+            size_t pack_pkgs = 0;
+            for (const auto& pd : pack_dirs) {
+                const auto pcfg_path = pd / "ResourceSimulation.cfg";
+                if (!std::filesystem::exists(pcfg_path, ec)) continue;
+                assets::ResourceCfg pcfg;
+                std::string perr;
+                if (pcfg.load(pcfg_path, perr)) {
+                    const size_t n = pcfg.mount_into(pd, resources_, perr);
+                    if (n > 0) {
+                        ++packs_mounted;
+                        pack_pkgs += n;
+                    }
+                }
+            }
+            ss << " dlc_packs=" << packs_mounted << " dlc_sim_packages=" << pack_pkgs;
+        }
     }
 
     // 3. Optionally mount CC Mods via Mods/Resource.cfg (TS4 priority rules).
