@@ -879,6 +879,14 @@ int main(int argc, char** argv) {
                                             py_pos = f32(tf.fixed32_value);
                                         } else if (tf.field_number == 3 && tf.wire_type == opents4::protocol::WireType::Fixed32) {
                                             pz = f32(tf.fixed32_value);
+                                        } else if (tf.field_number == 4 && tf.wire_type == opents4::protocol::WireType::Fixed32) {
+                                            qx = f32(tf.fixed32_value);
+                                        } else if (tf.field_number == 5 && tf.wire_type == opents4::protocol::WireType::Fixed32) {
+                                            qy = f32(tf.fixed32_value);
+                                        } else if (tf.field_number == 6 && tf.wire_type == opents4::protocol::WireType::Fixed32) {
+                                            qz = f32(tf.fixed32_value);
+                                        } else if (tf.field_number == 7 && tf.wire_type == opents4::protocol::WireType::Fixed32) {
+                                            qw = f32(tf.fixed32_value);
                                         }
                                     }
                                 }
