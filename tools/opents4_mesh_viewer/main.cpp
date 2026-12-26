@@ -9,6 +9,8 @@
 //   Left / Right : previous / next real Maxis 3D object
 //   W            : toggle wireframe overlay
 //   T            : toggle MATD/DST diffuse texture
+//   A            : toggle alpha blending (for foliage/plants)
+//   M            : cycle MATD material swatches on current object
 //   S            : toggle auto-orbit spin
 //   --client-dir : Data/Client folder to resolve DST textures across ClientFullBuild*.package
 //   --summary    : headless verify decoding sample real MODLs and exit
@@ -219,16 +221,15 @@ int main(int argc, char** argv) {
     }
 
     size_t idx = 0;
+    size_t mat_idx = 0;
+    std::vector<opents4::assets::DecodedMatd> current_matds;
     opents4::render::OrbitCamera cam;
     SDL_Texture* active_tex = nullptr;
     opents4::render::ShadeOptions shade_opts;
     std::string active_mat_info = "untextured";
+    bool alpha_blend = false;
 
-    auto frame_current = [&]() {
-        const auto& m = decoded[idx].second;
-        cam.target = m.center;
-        cam.distance = m.radius * 3.2f;
-
+    auto load_current_matd = [&]() {
         if (active_tex) {
             SDL_DestroyTexture(active_tex);
             active_tex = nullptr;
@@ -236,6 +237,41 @@ int main(int argc, char** argv) {
         shade_opts.base_color = {0.72f, 0.82f, 0.92f};
         active_mat_info = "default";
 
+        if (current_matds.empty()) return;
+        const auto& md = current_matds[mat_idx % current_matds.size()];
+        if (md.has_diffuse_color) {
+            shade_opts.base_color = md.diffuse_color;
+            active_mat_info = "tint";
+        }
+        if (md.has_diffuse_map && has_client_resman) {
+            std::vector<uint8_t> tex_raw;
+            std::string te;
+            if (resman.read(md.diffuse_key, tex_raw, te)) {
+                opents4::assets::DdsHeader dh;
+                std::vector<uint8_t> rgba;
+                if (opents4::assets::decode_dds_rgba(tex_raw, dh, rgba, te)) {
+                    active_tex = SDL_CreateTexture(
+                        renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC,
+                        static_cast<int>(dh.width), static_cast<int>(dh.height));
+                    if (active_tex) {
+                        SDL_UpdateTexture(active_tex, nullptr, rgba.data(), static_cast<int>(dh.width * 4));
+                        SDL_SetTextureBlendMode(active_tex, alpha_blend ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
+                        shade_opts.base_color = {1.0f, 1.0f, 1.0f};
+                        active_mat_info = dh.fourcc + " " + std::to_string(dh.width) + "x" + std::to_string(dh.height)
+                                        + " (mat " + std::to_string(mat_idx + 1) + "/" + std::to_string(current_matds.size()) + ")";
+                    }
+                }
+            }
+        }
+    };
+
+    auto frame_current = [&]() {
+        const auto& m = decoded[idx].second;
+        cam.target = m.center;
+        cam.distance = m.radius * 3.2f;
+
+        current_matds.clear();
+        mat_idx = 0;
         std::vector<uint8_t> raw;
         std::string re;
         opents4::assets::RcolFile rcol;
@@ -244,37 +280,15 @@ int main(int argc, char** argv) {
                 if (ch.tag_string() != "MATD" || ch.length < 44) continue;
                 opents4::assets::DecodedMatd md;
                 std::string me;
-                if (!opents4::assets::decode_matd_chunk(
+                if (opents4::assets::decode_matd_chunk(
                         std::span<const uint8_t>(raw).subspan(ch.position, ch.length),
-                        rcol.external_refs(), md, me)) {
-                    continue;
-                }
-                if (md.has_diffuse_color) {
-                    shade_opts.base_color = md.diffuse_color;
-                    active_mat_info = "tint";
-                }
-                if (md.has_diffuse_map && has_client_resman) {
-                    std::vector<uint8_t> tex_raw;
-                    std::string te;
-                    if (resman.read(md.diffuse_key, tex_raw, te)) {
-                        opents4::assets::DdsHeader dh;
-                        std::vector<uint8_t> rgba;
-                        if (opents4::assets::decode_dds_rgba(tex_raw, dh, rgba, te)) {
-                            active_tex = SDL_CreateTexture(
-                                renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC,
-                                static_cast<int>(dh.width), static_cast<int>(dh.height));
-                            if (active_tex) {
-                                SDL_UpdateTexture(active_tex, nullptr, rgba.data(), static_cast<int>(dh.width * 4));
-                                SDL_SetTextureBlendMode(active_tex, SDL_BLENDMODE_BLEND);
-                                shade_opts.base_color = {1.0f, 1.0f, 1.0f};
-                                active_mat_info = dh.fourcc + " " + std::to_string(dh.width) + "x" + std::to_string(dh.height);
-                                break;
-                            }
-                        }
-                    }
+                        rcol.external_refs(), md, me) &&
+                    (md.has_diffuse_map || md.has_diffuse_color)) {
+                    current_matds.push_back(std::move(md));
                 }
             }
         }
+        load_current_matd();
 
         std::cout << "[" << (idx + 1) << "/" << decoded.size() << "] inst=0x"
                   << std::hex << decoded[idx].first->key.instance << std::dec
@@ -304,6 +318,17 @@ int main(int argc, char** argv) {
                 else if (ev.key.key == SDLK_LEFT) { idx = (idx == 0) ? decoded.size() - 1 : idx - 1; frame_current(); }
                 else if (ev.key.key == SDLK_W) { show_wire = !show_wire; }
                 else if (ev.key.key == SDLK_T) { use_textures = !use_textures; }
+                else if (ev.key.key == SDLK_A) {
+                    alpha_blend = !alpha_blend;
+                    if (active_tex) {
+                        SDL_SetTextureBlendMode(active_tex, alpha_blend ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
+                    }
+                }
+                else if (ev.key.key == SDLK_M && !current_matds.empty()) {
+                    mat_idx = (mat_idx + 1) % current_matds.size();
+                    load_current_matd();
+                    std::cout << "  -> mat=" << active_mat_info << '\n';
+                }
                 else if (ev.key.key == SDLK_S) { auto_spin = !auto_spin; }
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) {
                 dragging = true;
