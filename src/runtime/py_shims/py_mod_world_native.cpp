@@ -421,8 +421,67 @@ PyModuleDef g_cas_mod = {PyModuleDef_HEAD_INIT, "_cas", "OpenTS4 _cas shim", -1,
 PyMODINIT_FUNC PyInit__cas(void) {
     PyObject* mod = PyModule_Create(&g_cas_mod);
     if (!mod) return nullptr;
-    if (PyObject* c = make_stub_type("OutfitData")) PyModule_AddObject(mod, "OutfitData", c);
-    if (PyObject* c = make_stub_type("SimInfo")) PyModule_AddObject(mod, "SimInfo", c);
+    PyRun_SimpleString(
+        "class _O4CasOutfitData:\n"
+        "    def __init__(self, *a, **k):\n"
+        "        self.part_ids = []\n"
+        "        self.body_types = []\n"
+        "        self.part_hashes = []\n"
+        "        self.outfit_flags = 0\n"
+        "        self.outfit_flags_high = 0\n"
+        "        self.title = ''\n"
+        "        self.match_hair_style = False\n"
+        "class _O4CasSimInfo:\n"
+        "    def __init__(self, *a, **k):\n"
+        "        self.outfit_type_and_index = (0, 0)\n"
+        "        self.sim_id = 0\n"
+        "        self.age = 0\n"
+        "        self.gender = 0\n"
+        "        self.species = 1\n"
+        "        self.extended_species = 1\n"
+        "        self.voice_pitch = 0.0\n"
+        "        self.voice_actor = 0\n"
+        "        self.voice_effect = 0\n"
+        "        self.skin_tone = 0\n"
+        "        self.skin_tone_val_shift = 0.0\n"
+        "        self.physique = ''\n"
+        "        self.facial_attributes = b''\n"
+        "        self.genetic_data = b''\n"
+        "        self.pelt_layers = b''\n"
+        "        self.flags = 0\n"
+        "        self.base_trait_ids = []\n"
+        "        self.outfits = b''\n"
+        "        self.mannequin_id = 0\n"
+        "        self.breed_name = ''\n"
+        "        self.breed_name_key = 0\n"
+        "        self.rig_key = 0\n"
+        "        self.custom_texture = 0\n"
+        "        self.fix_bad_ids = False\n"
+        "    def load_outfits(self, *a, **k): pass\n"
+        "    def save_outfits(self, *a, **k): return b''\n"
+        "    def has_outfit(self, *a, **k): return False\n"
+        "    def get_outfit_ids(self, *a, **k): return []\n"
+        "    def set_outfit_dirty(self, *a, **k): pass\n"
+        "    def clear_outfit_dirty(self, *a, **k): pass\n"
+        "    def get_outfit_dirty(self, *a, **k): return False\n"
+        "    def get_outfit_parts(self, *a, **k): return ((), ())\n"
+        "    def get_outfit_flags(self, *a, **k): return 0\n"
+        "    def set_outfit_flags(self, *a, **k): pass\n"
+        "    def set_current_outfit(self, oti, *a, **k):\n"
+        "        self.outfit_type_and_index = tuple(oti) if hasattr(oti, '__iter__') else (int(oti), 0)\n"
+        "    def get_current_outfit(self): return self.outfit_type_and_index\n"
+        "    def add_outfit(self, *a, **k): return _O4CasOutfitData()\n"
+        "    def remove_outfit(self, *a, **k): pass\n"
+        "    def generate_merged_outfit(self, *a, **k): pass\n"
+        "    def update_part_ids(self, *a, **k): pass\n"
+        "    def resolve_skintone_helper(self, *a, **k): pass\n"
+        "    def __getattr__(self, name): return 0\n"
+    );
+    PyObject* main_mod = PyImport_AddModule("__main__");
+    if (main_mod) {
+        if (PyObject* c = PyObject_GetAttrString(main_mod, "_O4CasOutfitData")) PyModule_AddObject(mod, "OutfitData", c);
+        if (PyObject* c = PyObject_GetAttrString(main_mod, "_O4CasSimInfo")) PyModule_AddObject(mod, "SimInfo", c);
+    }
     return mod;
 }
 
