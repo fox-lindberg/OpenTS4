@@ -83,6 +83,7 @@ add_library(opents4_runtime STATIC
     src/runtime/py_shims/py_mod_math_geo.cpp
     src/runtime/py_shims/py_mod_runtime_util.cpp
     src/runtime/py_shims/py_mod_sim_stubs.cpp
+    src/runtime/py_shims/py_mod_tuning.cpp
     src/runtime/py_shims/py_mod_world_native.cpp
 )
 target_include_directories(opents4_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

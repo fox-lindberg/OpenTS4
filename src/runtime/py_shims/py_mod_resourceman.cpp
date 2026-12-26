@@ -72,27 +72,6 @@ PyObject* py_resman_load(PyObject*, PyObject* args) {
     );
 }
 
-PyObject* py_resman_list(PyObject*, PyObject* args) {
-    unsigned int type_id = 0;
-    if (PyArg_ParseTuple(args, "|I", &type_id) && type_id != 0) {
-        EngineHost* host = get_active_host();
-        if (host) {
-            const auto keys = host->resources().keys_of_type(type_id);
-            PyObject* out = PyList_New(static_cast<Py_ssize_t>(keys.size()));
-            if (!out) return nullptr;
-            for (size_t i = 0; i < keys.size(); ++i) {
-                PyObject* tup = Py_BuildValue("(IIK)", keys[i].type, keys[i].group,
-                                              static_cast<unsigned long long>(keys[i].instance));
-                PyList_SET_ITEM(out, static_cast<Py_ssize_t>(i), tup);
-            }
-            return out;
-        }
-    } else {
-        PyErr_Clear();
-    }
-    return PyList_New(0);
-}
-
 PyObject* py_resman_identity(PyObject*, PyObject* args) {
     PyObject* obj = Py_None;
     if (!PyArg_ParseTuple(args, "|O", &obj)) return nullptr;
@@ -112,8 +91,72 @@ PyObject* py_resman_list_local(PyObject*, PyObject* args, PyObject* kwargs) {
 }
 
 PyObject* py_resman_list_kw(PyObject*, PyObject* args, PyObject* kwargs) {
-    (void)kwargs;
-    return py_resman_list(nullptr, args);
+    unsigned int type_id = 0;
+    unsigned int group_id = 0;
+    unsigned long long instance_id = 0;
+    int include_packed = 1;
+    PyObject* key_obj = nullptr;
+    PyObject* filter_obj = nullptr;
+    static const char* kwlist[] = {"key", "type", "group", "instance", "include_packed", "filter", nullptr};
+    // Support both positional (type_id) and keyword (key=..., type=..., group=..., instance=...) forms.
+    if (kwargs && PyDict_Size(kwargs) > 0) {
+        if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|OIIKpO", const_cast<char**>(kwlist),
+                                         &key_obj, &type_id, &group_id, &instance_id,
+                                         &include_packed, &filter_obj)) {
+            PyErr_Clear();
+            // Fallback: pull 'type' directly from kwargs dict.
+            if (PyObject* py_type = PyDict_GetItemString(kwargs, "type")) {
+                type_id = static_cast<unsigned int>(PyLong_AsUnsignedLongMask(py_type));
+            }
+            if (PyObject* py_group = PyDict_GetItemString(kwargs, "group")) {
+                group_id = static_cast<unsigned int>(PyLong_AsUnsignedLongMask(py_group));
+            }
+            if (PyObject* py_inst = PyDict_GetItemString(kwargs, "instance")) {
+                instance_id = PyLong_AsUnsignedLongLongMask(py_inst);
+            }
+        } else if (key_obj && key_obj != Py_None) {
+            core::TgiKey tgi;
+            if (extract_tgi(key_obj, tgi)) {
+                type_id = tgi.type;
+                group_id = tgi.group;
+                instance_id = tgi.instance;
+            }
+        }
+    } else if (!PyArg_ParseTuple(args, "|I", &type_id)) {
+        PyErr_Clear();
+    }
+    if (type_id != 0) {
+        EngineHost* host = get_active_host();
+        if (host) {
+            const auto keys = host->resources().keys_of_type(type_id);
+            PyObject* main_mod = PyImport_AddModule("__main__");
+            PyObject* key_cls = main_mod ? PyObject_GetAttrString(main_mod, "_OpenTS4ResKey") : nullptr;
+            PyObject* out = PyList_New(0);
+            if (!out) {
+                Py_XDECREF(key_cls);
+                return nullptr;
+            }
+            for (const auto& k : keys) {
+                if (group_id != 0 && k.group != group_id) continue;
+                if (instance_id != 0 && k.instance != instance_id) continue;
+                PyObject* item = key_cls
+                    ? PyObject_CallFunction(key_cls, "IK I", k.type,
+                                            static_cast<unsigned long long>(k.instance), k.group)
+                    : Py_BuildValue("(IIK)", k.type, k.group,
+                                    static_cast<unsigned long long>(k.instance));
+                if (!item || PyList_Append(out, item) != 0) {
+                    Py_XDECREF(item);
+                    Py_XDECREF(key_cls);
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+                Py_DECREF(item);
+            }
+            Py_XDECREF(key_cls);
+            return out;
+        }
+    }
+    return PyList_New(0);
 }
 
 PyObject* py_resman_empty_list(PyObject*, PyObject*) {
@@ -191,20 +234,20 @@ PyMODINIT_FUNC PyInit__resourceman(void) {
     // Provide lightweight clean-room Key and Resource types matching the public API.
     PyRun_SimpleString(
         "class _OpenTS4ResKey:\n"
-        "    __slots__ = ('instance', 'type', 'group')\n"
-        "    def __init__(self, instance=0, type=0, group=0):\n"
-        "        self.instance = int(instance)\n"
+        "    __slots__ = ('type', 'instance', 'group')\n"
+        "    def __init__(self, type=0, instance=0, group=0):\n"
         "        self.type = int(type)\n"
+        "        self.instance = int(instance)\n"
         "        self.group = int(group)\n"
-        "    def __hash__(self): return hash((self.instance, self.type, self.group))\n"
+        "    def __hash__(self): return hash((self.type, self.instance, self.group))\n"
         "    def __eq__(self, o):\n"
-        "        return isinstance(o, _OpenTS4ResKey) and (self.instance, self.type, self.group) == (o.instance, o.type, o.group)\n"
+        "        return isinstance(o, _OpenTS4ResKey) and (self.type, self.instance, self.group) == (o.type, o.instance, o.group)\n"
         "    def __repr__(self): return 'Key(0x%08x, 0x%08x, 0x%016x)' % (self.type, self.group, self.instance)\n"
-        "    def clone(self): return _OpenTS4ResKey(self.instance, self.type, self.group)\n"
+        "    def clone(self): return _OpenTS4ResKey(self.type, self.instance, self.group)\n"
         "    @classmethod\n"
         "    def hash64(cls, name, type=0, group=0):\n"
         "        import _hashutil\n"
-        "        return cls(_hashutil.hash64(name), type, group)\n"
+        "        return cls(type, _hashutil.hash64(name), group)\n"
         "class _OpenTS4Resource:\n"
         "    def __init__(self, key=None, data=b'', *a, **k):\n"
         "        self.key = key\n"

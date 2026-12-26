@@ -34,6 +34,7 @@ bool PythonShimHost::initialize(std::string& error) {
         !py_shims::register_math_geo_shims() ||
         !py_shims::register_runtime_util_shims() ||
         !py_shims::register_sim_stub_shims() ||
+        !py_shims::register_tuning_shim() ||
         !py_shims::register_world_native_shims()) {
         error = "Failed registering OpenTS4 native modules in Python inittab";
         return false;

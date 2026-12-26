@@ -99,9 +99,18 @@ bool EngineHost::mount_game_data(const EngineMountOptions& opts, std::string& su
     std::ostringstream ss;
     std::string err;
 
-    // 1. Mount core simulation DBPF packages (priority 100).
+    // 1. Mount core simulation DBPF packages using Data/Simulation/Resource.cfg
+    // so Preload (-15) overrides DeltaBuild0 (-20) overrides FullBuild0 (-30).
     const auto sim_dir = opts.app_contents_dir / "Data" / "Simulation";
-    const size_t sim_count = resources_.mount_directory(sim_dir, 100, err);
+    const auto sim_cfg_path = sim_dir / "Resource.cfg";
+    size_t sim_count = 0;
+    assets::ResourceCfg sim_cfg;
+    if (sim_cfg.load(sim_cfg_path, err)) {
+        sim_count = sim_cfg.mount_into(sim_dir, resources_, err);
+    } else {
+        err.clear();
+        sim_count = resources_.mount_directory(sim_dir, 100, err);
+    }
     ss << "simulation_packages=" << sim_count;
 
     // 2. Mount and parse localization STBL package for the requested locale.

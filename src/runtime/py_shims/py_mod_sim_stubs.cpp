@@ -129,19 +129,7 @@ PyMODINIT_FUNC PyInit__primitive(void) {
 }
 
 // --- _tuning ---
-PyMethodDef g_tuning_methods[] = {
-    {"is_binary_merged_tuning", py_false, METH_VARARGS, "Stub"},
-    {nullptr, nullptr, 0, nullptr},
-};
-PyModuleDef g_tuning_mod = {PyModuleDef_HEAD_INIT, "_tuning", "OpenTS4 shim", -1, g_tuning_methods, nullptr, nullptr, nullptr, nullptr};
-PyMODINIT_FUNC PyInit__tuning(void) {
-    PyObject* mod = PyModule_Create(&g_tuning_mod);
-    if (!mod) return nullptr;
-    for (const char* n : {"BinaryTuning", "BinaryTuningElement", "BinaryTuningElementIterator"}) {
-        if (PyObject* cls = make_stub_class(n)) PyModule_AddObject(mod, n, cls);
-    }
-    return mod;
-}
+// Real clean-room implementation moved to py_mod_tuning.cpp.
 
 // --- _footprints ---
 PyModuleDef g_fp_mod = {PyModuleDef_HEAD_INIT, "_footprints", "OpenTS4 shim", -1, nullptr, nullptr, nullptr, nullptr, nullptr};
@@ -257,7 +245,6 @@ bool register_sim_stub_shims() {
            PyImport_AppendInittab("_social_module", &PyInit__social_module) != -1 &&
            PyImport_AppendInittab("_action_primitive", &PyInit__action_primitive) != -1 &&
            PyImport_AppendInittab("_primitive", &PyInit__primitive) != -1 &&
-           PyImport_AppendInittab("_tuning", &PyInit__tuning) != -1 &&
            PyImport_AppendInittab("_footprints", &PyInit__footprints) != -1 &&
            PyImport_AppendInittab("_line_of_sight", &PyInit__line_of_sight) != -1 &&
            PyImport_AppendInittab("_kingdom", &PyInit__kingdom) != -1 &&

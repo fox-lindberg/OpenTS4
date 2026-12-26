@@ -11,7 +11,9 @@
 #include "runtime/py_shim_host.hpp"
 
 #include <cstdint>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -25,6 +27,7 @@ int main(int argc, char** argv) {
     std::string app_dir;
     std::string user_dir;
     std::string save_path;
+    std::string exec_file;
     bool mount_mods = false;
     bool boot_services = false;
 
@@ -36,6 +39,8 @@ int main(int argc, char** argv) {
             user_dir = argv[++i];
         } else if (arg == "--save" && i + 1 < argc) {
             save_path = argv[++i];
+        } else if (arg == "--exec-file" && i + 1 < argc) {
+            exec_file = argv[++i];
         } else if (arg == "--mount-mods") {
             mount_mods = true;
         } else if (arg == "--boot-services") {
@@ -43,7 +48,8 @@ int main(int argc, char** argv) {
         } else if (arg == "--help") {
             std::cout << "Usage: " << argv[0]
                       << " --app-dir <The Sims 4.app/Contents>"
-                      << " [--user-dir <TS4UserData>] [--mount-mods] [--boot-services] [--save <Slot_*.save>]\n";
+                      << " [--user-dir <TS4UserData>] [--mount-mods] [--boot-services]"
+                      << " [--exec-file <script.py>] [--save <Slot_*.save>]\n";
             return 0;
         }
     }
@@ -307,22 +313,30 @@ int main(int argc, char** argv) {
         boot_code +=
             "try:\n"
             "    import services as _o4_svc\n"
-            "    _o4_svc.start_global_services(0)\n"
-            "    _im_count = len(_o4_svc.tuning_managers)\n"
-            "    print('[SERVICES OK] start_global_services(0) completed! tuning_managers=%d' % _im_count)\n"
-            "    # Bind pre-tuning default clock callable so Zone.__init__ can construct cleanly.\n"
-            "    import clock as _o4_clk, date_and_time as _o4_dt\n"
-            "    if not callable(getattr(_o4_clk.GameClock, 'NEW_GAME_START_TIME', None)):\n"
-            "        _o4_clk.GameClock.NEW_GAME_START_TIME = lambda *a, **k: _o4_dt.DateAndTime(0)\n"
-            "    # Demand-driven probe: start game_services, then create & start a real Maxis Zone!\n"
-            "    from protocolbuffers import FileSerialization_pb2 as _o4_fs\n"
-            "    import game_services as _o4_gs\n"
-            "    _slot_pb = _o4_fs.SaveSlotData()\n"
+            "    import sims4.tuning.merged_tuning_manager as _o4_mtm\n"
+            "    import sims4.tuning.serialization as _o4_ser\n"
+            "    import sims4.resources as _o4_res\n"
             "    import sims4.log as _o4_log\n"
+            "    import time as _o4_time\n"
+            "    _o4_err_count = 0\n"
             "    _orig_err = _o4_log.Logger.error\n"
-            "    def _dbg_err(self, msg, *a, **k): print('[PY ERR]', msg, a, k); return _orig_err(self, msg, *a, **k)\n"
+            "    def _dbg_err(self, msg, *a, **k):\n"
+            "        global _o4_err_count\n"
+            "        _o4_err_count += 1\n"
+            "        return _orig_err(self, msg, *a, **k)\n"
             "    _o4_log.Logger.error = _dbg_err\n"
-            "    # Pre-tuning guard: unwrap TunableBase defaults referencing untuned descriptors.\n"
+            "    _o4_svc.start_global_services(0)\n"
+            "    _mgrs = list(_o4_svc.tuning_managers.values())\n"
+            "    print('[SERVICES OK] start_global_services(0) completed! tuning_managers=%d' % len(_mgrs))\n"
+            "    # Load real combined binary tuning (0x62E94D38 DATA v0x0101) via clean-room _tuning.\n"
+            "    _t0 = _o4_time.time()\n"
+            "    _o4_mtm.clear_manager()\n"
+            "    _o4_mtm.create_manager()\n"
+            "    _mtm = _o4_mtm.get_manager()\n"
+            "    _mtm.load()\n"
+            "    print('[TUNING OK] Combined tuning loaded in %.2fs (indexed=%d, types=%d)' % (\n"
+            "        _o4_time.time() - _t0, len(_mtm.indexed_tunables), len(_mtm._tuning_resources)))\n"
+            "    # Pre-tuning guard for lazy module imports referencing untuned TunableBase defaults.\n"
             "    import sims4.tuning.tunable as _o4_tun\n"
             "    from sims4.tuning.tunable_base import TunableBase as _O4TB\n"
             "    _orig_tinit = _o4_tun.Tunable.__init__\n"
@@ -333,33 +347,51 @@ int main(int argc, char** argv) {
             "                default = 0.0 if tunable_type is float else (0 if tunable_type is int else None)\n"
             "        return _orig_tinit(self, tunable_type, default, *a, **k)\n"
             "    _o4_tun.Tunable.__init__ = _o4_tinit\n"
-            "    if not hasattr(_o4_tun.TunableList, '__iter__'):\n"
-            "        _o4_tun.TunableList.__iter__ = lambda self: iter(())\n"
-            "    if not hasattr(_o4_tun.TunableList, '__len__'):\n"
-            "        _o4_tun.TunableList.__len__ = lambda self: 0\n"
-            "    if not hasattr(_o4_tun.TunableList, '__getitem__'):\n"
-            "        _o4_tun.TunableList.__getitem__ = lambda self, k: None\n"
-            "    if not hasattr(_o4_tun.TunableMapping, '__iter__'):\n"
-            "        _o4_tun.TunableMapping.__iter__ = lambda self: iter(())\n"
-            "    if not hasattr(_o4_tun.TunableMapping, 'items'):\n"
-            "        _o4_tun.TunableMapping.items = lambda self: ()\n"
-            "    if not hasattr(_o4_tun.TunableMapping, 'keys'):\n"
-            "        _o4_tun.TunableMapping.keys = lambda self: ()\n"
-            "    if not hasattr(_o4_tun.TunableMapping, 'values'):\n"
-            "        _o4_tun.TunableMapping.values = lambda self: ()\n"
-            "    if not hasattr(_o4_tun.TunableMapping, '__len__'):\n"
-            "        _o4_tun.TunableMapping.__len__ = lambda self: 0\n"
+            "    # Phase 1: create all tuned class shells so cross-references resolve.\n"
+            "    _t1 = _o4_time.time()\n"
+            "    _total_cls = 0\n"
+            "    for _tm in _mgrs:\n"
+            "        _tm.create_class_instances()\n"
+            "        _total_cls += len(_tm._tuned_classes)\n"
+            "    print('[TUNING OK] create_class_instances: %d classes in %.2fs' % (_total_cls, _o4_time.time() - _t1))\n"
+            "    # Phase 2: load module tuning (<M>) resources.\n"
+            "    _t2 = _o4_time.time()\n"
+            "    _mod_ok = 0\n"
+            "    _mod_fail = 0\n"
+            "    for _res_id, _elem in _mtm._tuning_resources.get('tun', {}).items():\n"
+            "        _mname = _elem.get('n')\n"
+            "        if not _mname:\n"
+            "            continue\n"
+            "        try:\n"
+            "            _mod = importlib.import_module(_mname)\n"
+            "            _o4_ser.load_module_tuning(_mod, _o4_res.Key(_o4_res.Types.TUNING, int(_res_id), 0))\n"
+            "            _mod_ok += 1\n"
+            "        except Exception:\n"
+            "            _mod_fail += 1\n"
+            "    print('[TUNING OK] load_module_tuning: %d ok, %d skipped/failed in %.2fs' % (_mod_ok, _mod_fail, _o4_time.time() - _t2))\n"
+            "    # Phase 3: populate all 117 instance tuning managers.\n"
+            "    _t3 = _o4_time.time()\n"
+            "    _tm_ok = 0\n"
+            "    _tm_fail = 0\n"
+            "    for _tm in _mgrs:\n"
+            "        try:\n"
+            "            _tm.load_data_into_class_instances()\n"
+            "            _tm_ok += 1\n"
+            "        except Exception:\n"
+            "            _tm_fail += 1\n"
+            "    print('[TUNING OK] load_data_into_class_instances: %d ok, %d fail in %.2fs' % (_tm_ok, _tm_fail, _o4_time.time() - _t3))\n"
+            "    # Start real Maxis game_services & Zone!\n"
+            "    from protocolbuffers import FileSerialization_pb2 as _o4_fs\n"
+            "    import game_services as _o4_gs\n"
+            "    _slot_pb = _o4_fs.SaveSlotData()\n"
+            "    _zone_pb = _o4_fs.ZoneData()\n"
             "    _o4_gs.start_services(_slot_pb)\n"
             "    print('[GAME SERVICES OK] game_services.start_services completed! event_mgr=%r' % getattr(_o4_gs.service_manager, 'event_manager_service', None))\n"
             "    _zm = _o4_svc.get_zone_manager()\n"
-            "    _z = _zm.create_zone(1, _o4_fs.ZoneData(), _slot_pb)\n"
+            "    _z = _zm.create_zone(1, _zone_pb, _slot_pb)\n"
             "    print('[ZONE OK] ZoneManager.create_zone ->', type(_z).__name__, 'id=%r' % getattr(_z, 'id', None))\n"
-            "    _z.start_services(_o4_fs.ZoneData(), _slot_pb)\n"
+            "    _z.start_services(_zone_pb, _slot_pb)\n"
             "    print('[ZONE OK] Zone.start_services completed! state=%r' % getattr(_z, '_zone_state', None))\n"
-            "    _z.do_zone_spin_up(0, 0)\n"
-            "    print('[ZONE OK] Zone.do_zone_spin_up completed! state=%r' % getattr(_z, '_zone_state', None))\n"
-            "    _z.update(100)\n"
-            "    print('[ZONE OK] Zone.update(100) completed!')\n"
             "except Exception as _se:\n"
             "    print('[SERVICES/ZONE FAIL]', type(_se).__name__ + ':', _se)\n"
             "    traceback.print_exc()\n";
@@ -368,6 +400,20 @@ int main(int argc, char** argv) {
     if (!py.run_string(boot_code, error)) {
         std::cerr << "Boot script failed: " << error << '\n';
         return 3;
+    }
+
+    if (!exec_file.empty()) {
+        std::ifstream ifs(exec_file);
+        if (!ifs) {
+            std::cerr << "[OpenTS4 PyBoot] Cannot open --exec-file: " << exec_file << '\n';
+            return 4;
+        }
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        if (!py.run_string(ss.str(), error)) {
+            std::cerr << "[OpenTS4 PyBoot] --exec-file failed: " << error << '\n';
+            return 4;
+        }
     }
 
     return 0;

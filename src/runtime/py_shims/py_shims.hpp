@@ -21,6 +21,7 @@ bool register_common_types_shim();
 bool register_math_geo_shims();
 bool register_runtime_util_shims();
 bool register_sim_stub_shims();
+bool register_tuning_shim();
 bool register_world_native_shims();
 
 } // namespace opents4::runtime::py_shims
