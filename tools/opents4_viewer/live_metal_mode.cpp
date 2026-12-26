@@ -67,6 +67,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         std::string merr;
         if (!cache.mount_archives(opts.app_dir, opts.packs_dir, merr)) {
             std::cerr << "[OpenTS4 Live] Warning: " << merr << " (using placeholder cubes)\n";
+        } else {
+            (void)cache.load_sim_body_geom(gpu);
         }
     }
 
@@ -371,13 +373,15 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 const bool is_sel = (i == hud.selected_sim_idx);
 
                 render::GpuDrawCall sdc{};
-                sdc.mesh = &cache.fallback_cube();
+                sdc.mesh = &cache.sim_body_mesh();
                 render::make_trs_matrix(sim.x, sim.y, sim.z, 0, 0, 0, 1, 1.0f, sdc.model);
-                sdc.model[0] *= 0.45f;
-                sdc.model[5] *= 1.70f;
-                sdc.model[10] *= 0.32f;
-                if (is_sel) { sdc.tint[0] = 0.95f; sdc.tint[1] = 0.45f; sdc.tint[2] = 0.86f; }
-                else        { sdc.tint[0] = 0.45f; sdc.tint[1] = 0.76f; sdc.tint[2] = 0.98f; }
+                if (!cache.has_real_sim_body()) {
+                    sdc.model[0] *= 0.45f;
+                    sdc.model[5] *= 1.70f;
+                    sdc.model[10] *= 0.32f;
+                }
+                if (is_sel) { sdc.tint[0] = 0.95f; sdc.tint[1] = 0.65f; sdc.tint[2] = 0.88f; }
+                else        { sdc.tint[0] = 0.82f; sdc.tint[1] = 0.72f; sdc.tint[2] = 0.64f; }
                 sdc.tint[3] = 1.0f;
                 draws.push_back(sdc);
 

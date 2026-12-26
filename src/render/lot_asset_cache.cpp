@@ -3,7 +3,9 @@
 // Implementation of the runtime OBJD -> VPXY -> MODL -> MATD -> DST GPU cache.
 
 #include "render/lot_asset_cache.hpp"
+#include "assets/casp.hpp"
 #include "assets/dds.hpp"
+#include "assets/geom.hpp"
 #include "assets/matd.hpp"
 #include "assets/mesh_rcol.hpp"
 #include "assets/objd_index.hpp"
@@ -194,8 +196,51 @@ void LotAssetCache::shutdown(GpuRenderer& gpu) noexcept {
     }
     tex_cache_.clear();
     gpu.destroy_mesh(fallback_cube_);
+    gpu.destroy_mesh(sim_body_);
+    has_sim_body_ = false;
     gpu.destroy_mesh(plumbob_);
     gpu.destroy_mesh(ground_plane_);
+}
+
+bool LotAssetCache::load_sim_body_geom(GpuRenderer& gpu) {
+    if (has_sim_body_) return true;
+    if (!mounted_) return false;
+
+    std::string err;
+    for (const auto& ck : client_resman_.keys_of_type(assets::kResourceTypeCasp)) {
+        std::vector<uint8_t> craw;
+        assets::DecodedCasp casp;
+        if (!client_resman_.read(ck, craw, err) || !assets::decode_casp(craw, casp, err)) continue;
+        if (casp.geom_refs.empty()) continue;
+        // Prefer full-body CASP parts (ymBody / yfBody) so Sims render as real 3D humanoids.
+        if (casp.part_name.find("Body_") == std::string::npos) continue;
+
+        std::vector<uint8_t> graw;
+        assets::DecodedGeom geom;
+        if (!client_resman_.read(casp.geom_refs.front(), graw, err) ||
+            !assets::decode_rcol_geom(graw, geom, err) ||
+            geom.positions.size() < 200 || geom.indices.size() < 300) {
+            continue;
+        }
+
+        std::vector<GpuVertex> verts;
+        verts.resize(geom.positions.size());
+        for (size_t i = 0; i < geom.positions.size(); ++i) {
+            verts[i] = GpuVertex{
+                geom.positions[i].x, geom.positions[i].y, geom.positions[i].z,
+                geom.normals[i].x,   geom.normals[i].y,   geom.normals[i].z,
+                geom.uvs[i].x,       geom.uvs[i].z,
+            };
+        }
+        if (gpu.upload_mesh(verts, geom.indices, sim_body_, err)) {
+            has_sim_body_ = true;
+            std::cout << "[LotAssetCache] Loaded real CASP->GEOM Sim body: " << casp.part_name
+                      << " (" << geom.positions.size() << " verts, "
+                      << (geom.indices.size() / 3) << " tris)\n";
+            return true;
+        }
+    }
+    return false;
 }
 
 const GpuTexture* LotAssetCache::get_or_load_texture(GpuRenderer& gpu, const core::TgiKey& key) {

@@ -125,6 +125,7 @@ public:
 private:
     bool ensure_depth_texture(uint32_t width, uint32_t height);
     bool ensure_ui_buffer(uint32_t byte_size);
+    bool ensure_sprite_buffer(uint32_t byte_size);
     bool create_pipelines(SDL_GPUTextureFormat color_format, std::string& error);
 
     SDL_Window* window_ = nullptr;
@@ -136,6 +137,10 @@ private:
     SDL_GPUBuffer* ui_vbuf_ = nullptr;
     SDL_GPUTransferBuffer* ui_tbuf_ = nullptr;
     uint32_t ui_cap_bytes_ = 0;
+
+    SDL_GPUBuffer* spr_vbuf_ = nullptr;
+    SDL_GPUTransferBuffer* spr_tbuf_ = nullptr;
+    uint32_t spr_cap_bytes_ = 0;
 
     SDL_GPUSampler* sampler_ = nullptr;
     GpuTexture white_tex_{};

@@ -53,10 +53,15 @@ public:
     // Release all cached GPU meshes and textures.
     void shutdown(GpuRenderer& gpu) noexcept;
 
+    // Load a real full-body CASP -> GEOM Sim mesh from mounted Client archives.
+    [[nodiscard]] bool load_sim_body_geom(GpuRenderer& gpu);
+
     // Look up or lazily decode+upload a placed object definition GUID.
     [[nodiscard]] const CachedObjectModel& get_or_load(GpuRenderer& gpu, uint64_t def_id);
 
     [[nodiscard]] const GpuMesh& fallback_cube() const noexcept { return fallback_cube_; }
+    [[nodiscard]] const GpuMesh& sim_body_mesh() const noexcept { return has_sim_body_ ? sim_body_ : fallback_cube_; }
+    [[nodiscard]] bool has_real_sim_body() const noexcept { return has_sim_body_; }
     [[nodiscard]] const GpuMesh& plumbob_mesh() const noexcept { return plumbob_; }
     [[nodiscard]] const GpuMesh& ground_plane() const noexcept { return ground_plane_; }
 
@@ -82,6 +87,8 @@ private:
     std::unordered_map<uint64_t, GpuTexture> tex_cache_; // keyed by folded TGI hash
 
     GpuMesh fallback_cube_{};
+    GpuMesh sim_body_{};
+    bool has_sim_body_ = false;
     GpuMesh plumbob_{};
     GpuMesh ground_plane_{};
 };

@@ -526,6 +526,9 @@ void GpuRenderer::shutdown() noexcept {
     if (ui_vbuf_)         { SDL_ReleaseGPUBuffer(device_, ui_vbuf_); ui_vbuf_ = nullptr; }
     if (ui_tbuf_)         { SDL_ReleaseGPUTransferBuffer(device_, ui_tbuf_); ui_tbuf_ = nullptr; }
     ui_cap_bytes_ = 0;
+    if (spr_vbuf_)        { SDL_ReleaseGPUBuffer(device_, spr_vbuf_); spr_vbuf_ = nullptr; }
+    if (spr_tbuf_)        { SDL_ReleaseGPUTransferBuffer(device_, spr_tbuf_); spr_tbuf_ = nullptr; }
+    spr_cap_bytes_ = 0;
     if (depth_tex_)       { SDL_ReleaseGPUTexture(device_, depth_tex_); depth_tex_ = nullptr; }
     if (sampler_)         { SDL_ReleaseGPUSampler(device_, sampler_); sampler_ = nullptr; }
     if (window_)          { SDL_ReleaseWindowFromGPUDevice(device_, window_); window_ = nullptr; }
@@ -693,6 +696,19 @@ bool GpuRenderer::ensure_ui_buffer(uint32_t byte_size) {
     return ui_cap_bytes_ >= byte_size;
 }
 
+bool GpuRenderer::ensure_sprite_buffer(uint32_t byte_size) {
+    if (spr_vbuf_ && spr_tbuf_ && spr_cap_bytes_ >= byte_size) return true;
+    const uint32_t new_cap = std::max(byte_size, std::max(spr_cap_bytes_ * 2u, 64u * 1024u));
+    if (spr_vbuf_) { SDL_ReleaseGPUBuffer(device_, spr_vbuf_); spr_vbuf_ = nullptr; }
+    if (spr_tbuf_) { SDL_ReleaseGPUTransferBuffer(device_, spr_tbuf_); spr_tbuf_ = nullptr; }
+    SDL_GPUBufferCreateInfo vbci{SDL_GPU_BUFFERUSAGE_VERTEX, new_cap, 0};
+    SDL_GPUTransferBufferCreateInfo tbci{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, new_cap, 0};
+    spr_vbuf_ = SDL_CreateGPUBuffer(device_, &vbci);
+    spr_tbuf_ = SDL_CreateGPUTransferBuffer(device_, &tbci);
+    spr_cap_bytes_ = (spr_vbuf_ && spr_tbuf_) ? new_cap : 0;
+    return spr_cap_bytes_ >= byte_size;
+}
+
 void GpuRenderer::render_frame(
     const OrbitCamera& cam,
     std::span<const GpuDrawCall> draws,
@@ -703,7 +719,6 @@ void GpuRenderer::render_frame(
     const UiBatch* ui_overlay,
     std::span<const UiSpriteDraw> sprites
 ) {
-    (void)sprites;
     if (!ready()) return;
 
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
@@ -793,6 +808,63 @@ void GpuRenderer::render_frame(
     }
 
     SDL_EndGPURenderPass(pass);
+
+    // Upload 2D UI sprite quads (real UI.package DDS atlas slices) before starting render passes.
+    struct SpriteVert { float x, y, u, v, r, g, b, a; };
+    std::vector<SpriteVert> spr_verts;
+    bool spr_uploaded = false;
+    if (!sprites.empty() && pipe_sprite_) {
+        int ww = static_cast<int>(sw), wh = static_cast<int>(sh);
+        SDL_GetWindowSize(window_, &ww, &wh);
+        const float fw = std::max(1.0f, static_cast<float>(ww));
+        const float fh = std::max(1.0f, static_cast<float>(wh));
+        spr_verts.reserve(sprites.size() * 6);
+        for (const auto& s : sprites) {
+            const float x0 = (s.x / fw) * 2.0f - 1.0f;
+            const float y0 = 1.0f - (s.y / fh) * 2.0f;
+            const float x1 = ((s.x + s.w) / fw) * 2.0f - 1.0f;
+            const float y1 = 1.0f - ((s.y + s.h) / fh) * 2.0f;
+            spr_verts.push_back({x0, y0, s.u0, s.v0, s.tint[0], s.tint[1], s.tint[2], s.tint[3]});
+            spr_verts.push_back({x1, y0, s.u1, s.v0, s.tint[0], s.tint[1], s.tint[2], s.tint[3]});
+            spr_verts.push_back({x1, y1, s.u1, s.v1, s.tint[0], s.tint[1], s.tint[2], s.tint[3]});
+            spr_verts.push_back({x0, y0, s.u0, s.v0, s.tint[0], s.tint[1], s.tint[2], s.tint[3]});
+            spr_verts.push_back({x1, y1, s.u1, s.v1, s.tint[0], s.tint[1], s.tint[2], s.tint[3]});
+            spr_verts.push_back({x0, y1, s.u0, s.v1, s.tint[0], s.tint[1], s.tint[2], s.tint[3]});
+        }
+        const uint32_t sbytes = static_cast<uint32_t>(spr_verts.size() * sizeof(SpriteVert));
+        if (sbytes > 0 && ensure_sprite_buffer(sbytes)) {
+            void* mapped = SDL_MapGPUTransferBuffer(device_, spr_tbuf_, true);
+            if (mapped) {
+                std::memcpy(mapped, spr_verts.data(), sbytes);
+                SDL_UnmapGPUTransferBuffer(device_, spr_tbuf_);
+                SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+                SDL_GPUTransferBufferLocation src{spr_tbuf_, 0};
+                SDL_GPUBufferRegion dst{spr_vbuf_, 0, sbytes};
+                SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+                SDL_EndGPUCopyPass(copy);
+                spr_uploaded = true;
+            }
+        }
+    }
+
+    // Optional alpha-blended 2D textured sprites pass (real UI.package DDS atlases).
+    if (spr_uploaded && pipe_sprite_ && spr_vbuf_) {
+        SDL_GPUColorTargetInfo sp_ct{};
+        sp_ct.texture = swap_tex;
+        sp_ct.load_op = SDL_GPU_LOADOP_LOAD;
+        sp_ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* spass = SDL_BeginGPURenderPass(cmd, &sp_ct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(spass, pipe_sprite_);
+        SDL_GPUBufferBinding svb{spr_vbuf_, 0};
+        SDL_BindGPUVertexBuffers(spass, 0, &svb, 1);
+        for (size_t i = 0; i < sprites.size(); ++i) {
+            const GpuTexture* tex = (sprites[i].texture && sprites[i].texture->tex) ? sprites[i].texture : &white_tex_;
+            SDL_GPUTextureSamplerBinding tb{tex->tex, sampler_};
+            SDL_BindGPUFragmentSamplers(spass, 0, &tb, 1);
+            SDL_DrawGPUPrimitives(spass, 6, 1, static_cast<Uint32>(i * 6), 0);
+        }
+        SDL_EndGPURenderPass(spass);
+    }
 
     // Optional alpha-blended 2D screen-space UI overlay pass on top of the 3D scene.
     if (ui_vert_count > 0 && pipe_ui_ && ui_vbuf_) {
