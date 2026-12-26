@@ -272,9 +272,11 @@ bool decode_dds_rgba(
             error = "DXT5/DST5 DDS payload truncated";
             return false;
         }
+        // EA DST5 plane layout (all mips concatenated per plane):
+        //   [alpha_ep: N*2] [color_ep: N*4] [alpha_idx: N*6] [color_idx: N*4]
         const uint8_t* a_ep_base = src.data();
-        const uint8_t* a_idx_base = src.data() + total_blocks * 2;
-        const uint8_t* c_ep_base = src.data() + total_blocks * 8;
+        const uint8_t* c_ep_base = src.data() + total_blocks * 2;
+        const uint8_t* a_idx_base = src.data() + total_blocks * 6;
         const uint8_t* c_idx_base = src.data() + total_blocks * 12;
 
         rgba_out.assign(pixel_count * 4, 255);
