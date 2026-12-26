@@ -40,6 +40,7 @@ add_library(opents4_assets STATIC
     src/assets/rcol.cpp
     src/assets/resource_cfg.cpp
     src/assets/resourceman.cpp
+    src/assets/rig.cpp
     src/assets/stbl.cpp
 )
 target_include_directories(opents4_assets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -196,6 +197,7 @@ add_executable(opents4_tests
     tests/test_m7.cpp
     tests/test_m8.cpp
     tests/test_m9.cpp
+    tests/test_b1_b6.cpp
 )
 target_include_directories(opents4_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(opents4_tests PRIVATE opents4_render opents4_sim opents4_runtime opents4_world opents4_protocol opents4_assets opents4_core ZLIB::ZLIB opents4_warnings)
