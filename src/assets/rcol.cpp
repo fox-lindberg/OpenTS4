@@ -42,6 +42,7 @@ std::string RcolChunk::tag_string() const {
 
 bool RcolFile::parse(std::span<const uint8_t> data, std::string& error) {
     chunk_tgis_.clear();
+    external_refs_.clear();
     chunks_.clear();
 
     if (data.size() < 20) {
@@ -77,8 +78,16 @@ bool RcolFile::parse(std::span<const uint8_t> data, std::string& error) {
         pos += 16;
     }
 
-    // Skip external reference TGI table for now (preserved via external_ref_count_).
-    pos += static_cast<size_t>(external_ref_count_) * 16;
+    // Preserve external reference TGI entries (e.g. DST/DDS textures referenced by MATD).
+    external_refs_.reserve(external_ref_count_);
+    for (uint32_t i = 0; i < external_ref_count_; ++i) {
+        core::TgiKey key;
+        key.instance = read_u64_le(data.data() + pos);
+        key.type = read_u32_le(data.data() + pos + 8);
+        key.group = read_u32_le(data.data() + pos + 12);
+        external_refs_.push_back(key);
+        pos += 16;
+    }
 
     chunks_.reserve(internal_count);
     for (uint32_t i = 0; i < internal_count; ++i) {

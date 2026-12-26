@@ -37,6 +37,7 @@ public:
     [[nodiscard]] uint32_t public_chunk_count() const noexcept { return public_chunk_count_; }
     [[nodiscard]] uint32_t external_ref_count() const noexcept { return external_ref_count_; }
     [[nodiscard]] const std::vector<core::TgiKey>& chunk_tgis() const noexcept { return chunk_tgis_; }
+    [[nodiscard]] const std::vector<core::TgiKey>& external_refs() const noexcept { return external_refs_; }
     [[nodiscard]] const std::vector<RcolChunk>& chunks() const noexcept { return chunks_; }
 
 private:
@@ -44,6 +45,7 @@ private:
     uint32_t public_chunk_count_ = 0;
     uint32_t external_ref_count_ = 0;
     std::vector<core::TgiKey> chunk_tgis_;
+    std::vector<core::TgiKey> external_refs_;
     std::vector<RcolChunk> chunks_;
 };
 

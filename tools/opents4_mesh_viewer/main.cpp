@@ -14,6 +14,7 @@
 
 #include "assets/dbpf.hpp"
 #include "assets/mesh_rcol.hpp"
+#include "assets/rcol.hpp"
 #include "render/camera.hpp"
 #include "render/shaded_mesh.hpp"
 
@@ -46,6 +47,7 @@ void draw_edge(
 int main(int argc, char** argv) {
     std::string pkg_path;
     bool summary_only = false;
+    int dump_count = 0;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -53,6 +55,8 @@ int main(int argc, char** argv) {
             pkg_path = argv[++i];
         } else if (arg == "--summary") {
             summary_only = true;
+        } else if (arg == "--dump" && i + 1 < argc) {
+            dump_count = std::stoi(argv[++i]);
         }
     }
 
@@ -74,6 +78,39 @@ int main(int argc, char** argv) {
             candidates.push_back(&e);
             if (candidates.size() >= 300) break;
         }
+    }
+
+    if (dump_count > 0) {
+        for (int ci = 0; ci < dump_count && ci < static_cast<int>(candidates.size()); ++ci) {
+            std::vector<uint8_t> raw;
+            std::string re;
+            opents4::assets::RcolFile rcol;
+            if (!pkg.read_entry(*candidates[ci], raw, re) || !rcol.parse(raw, re)) continue;
+            std::cout << "=== MODL [" << ci << "] inst=0x" << std::hex << candidates[ci]->key.instance
+                      << std::dec << " ext_refs=" << rcol.external_refs().size() << " ===\n";
+            for (size_t k = 0; k < rcol.chunks().size(); ++k) {
+                const auto& ch = rcol.chunks()[k];
+                std::cout << "  chunk[" << k << "] " << ch.tag_string()
+                          << " v=" << ch.version << " len=" << ch.length;
+                if (ch.tag_string() == "VRTF" && ch.length >= 20) {
+                    const uint32_t stride = raw[ch.position + 8] | (raw[ch.position + 9] << 8)
+                                          | (raw[ch.position + 10] << 16) | (raw[ch.position + 11] << 24);
+                    const uint32_t ecount = raw[ch.position + 12] | (raw[ch.position + 13] << 8)
+                                          | (raw[ch.position + 14] << 16) | (raw[ch.position + 15] << 24);
+                    std::cout << " stride=" << stride << " elems=" << ecount;
+                    for (uint32_t ei = 0; ei < ecount && ch.position + 16 + (ei + 1) * 4 <= raw.size(); ++ei) {
+                        const uint8_t* ep = raw.data() + ch.position + 16 + ei * 4;
+                        std::cout << " [u=" << int(ep[0]) << ",f=" << int(ep[1]) << ",i=" << int(ep[2]) << ",o=" << int(ep[3]) << "]";
+                    }
+                }
+                std::cout << '\n';
+            }
+            for (const auto& er : rcol.external_refs()) {
+                std::cout << "  ext T=0x" << std::hex << er.type << " I=0x" << er.instance
+                          << " G=0x" << er.group << std::dec << '\n';
+            }
+        }
+        return 0;
     }
 
     std::vector<std::pair<const opents4::assets::DbpfEntry*, opents4::assets::DecodedMesh>> decoded;
@@ -121,6 +158,7 @@ int main(int argc, char** argv) {
         cam.distance = m.radius * 3.2f;
         std::cout << "[" << (idx + 1) << "/" << decoded.size() << "] inst=0x"
                   << std::hex << decoded[idx].first->key.instance << std::dec
+                  << " stride=" << m.stride
                   << " verts=" << m.positions.size()
                   << " tris=" << (m.indices.size() / 3) << '\n';
     };
