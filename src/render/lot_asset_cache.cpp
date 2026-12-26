@@ -8,6 +8,7 @@
 #include "assets/mesh_rcol.hpp"
 #include "assets/objd_index.hpp"
 #include "assets/rcol.hpp"
+#include "assets/stbl.hpp"
 
 #include <filesystem>
 #include <iostream>
@@ -85,10 +86,42 @@ bool LotAssetCache::mount_archives(
         return false;
     }
 
+    // Mount real UI.package assets (GFX screens + DDS sprites).
+    const fs::path ui_pkg = client_dir / "UI.package";
+    std::string uerr;
+    if (fs::is_regular_file(ui_pkg)) {
+        (void)ui_resman_.mount_package(ui_pkg, 0, uerr);
+    }
+
+    // Load real localized strings from Strings_ENG_US.package for loading tips (zero hardcoded text).
+    const fs::path stbl_pkg_path = client_dir / "Strings_ENG_US.package";
+    if (fs::is_regular_file(stbl_pkg_path)) {
+        assets::DbpfPackage stbl_pkg;
+        std::string serr;
+        if (stbl_pkg.open(stbl_pkg_path, serr)) {
+            for (const auto& e : stbl_pkg.entries()) {
+                if (e.key.type != assets::kResourceTypeStbl) continue;
+                std::vector<uint8_t> raw;
+                assets::StringTable st;
+                if (!stbl_pkg.read_entry(e, raw, serr) || !st.parse(raw, serr)) continue;
+                for (const auto& [_, s] : st.entries()) {
+                    if (stbl_tips_.size() >= 64) break;
+                    if (s.size() >= 30 && s.size() <= 72 &&
+                        s.find('{') == std::string::npos &&
+                        s.find('<') == std::string::npos &&
+                        s.find("Sim") != std::string::npos) {
+                        stbl_tips_.push_back(s);
+                    }
+                }
+            }
+        }
+    }
+
     mounted_ = true;
     std::cout << "[LotAssetCache] Mounted sim=" << sim_pkgs << " ("
               << sim_resman_.unique_resource_count() << " res), client=" << client_pkgs
-              << " (" << client_resman_.unique_resource_count() << " res)\n";
+              << " (" << client_resman_.unique_resource_count() << " res), ui="
+              << ui_resman_.unique_resource_count() << " res, tips=" << stbl_tips_.size() << "\n";
     return true;
 }
 

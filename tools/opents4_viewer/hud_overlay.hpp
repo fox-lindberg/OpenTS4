@@ -50,6 +50,7 @@ void build_hud_overlay(
     render::UiBatch& ui,
     HudState& state,
     const protocol::LiveSnapshot& snap,
+    const std::vector<std::string>& stbl_tips,
     size_t resolved_modls,
     size_t missed_modls,
     size_t tex_count,

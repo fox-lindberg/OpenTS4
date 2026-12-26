@@ -64,12 +64,16 @@ public:
     [[nodiscard]] size_t resolved_count() const noexcept { return resolved_count_; }
     [[nodiscard]] size_t missed_count() const noexcept { return missed_count_; }
     [[nodiscard]] size_t texture_count() const noexcept { return tex_cache_.size(); }
+    [[nodiscard]] size_t ui_resource_count() const noexcept { return ui_resman_.unique_resource_count(); }
+    [[nodiscard]] const std::vector<std::string>& stbl_tips() const noexcept { return stbl_tips_; }
 
 private:
     const GpuTexture* get_or_load_texture(GpuRenderer& gpu, const core::TgiKey& key);
 
     assets::ResourceManager sim_resman_;
     assets::ResourceManager client_resman_;
+    assets::ResourceManager ui_resman_;
+    std::vector<std::string> stbl_tips_;
     bool mounted_ = false;
     size_t resolved_count_ = 0;
     size_t missed_count_ = 0;

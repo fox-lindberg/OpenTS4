@@ -37,7 +37,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "OpenTS4 Metal — Loading...",
+        "The Sims 4",
         1360, 860,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) {
@@ -386,7 +386,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         }
 
         build_hud_overlay(
-            ui_batch, hud, live_snap,
+            ui_batch, hud, live_snap, cache.stbl_tips(),
             cache.resolved_count(), cache.missed_count(), cache.texture_count(),
             now, vw, vh);
         gpu.render_frame(active_cam, draws, bg, sun_dir, 0.1f, 600.0f, &ui_batch);
@@ -394,11 +394,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         if (now - last_title_ms > 400) {
             last_title_ms = now;
             const std::string title =
-                "OpenTS4 Metal | " + live_snap.zone_state
-                + " | " + live_snap.household_name
-                + " | MODL=" + std::to_string(cache.resolved_count())
-                + " tex=" + std::to_string(cache.texture_count())
-                + " miss=" + std::to_string(cache.missed_count());
+                "The Sims 4 — " + live_snap.household_name
+                + " (" + std::to_string(cache.resolved_count()) + " models, "
+                + std::to_string(cache.texture_count()) + " textures)";
             SDL_SetWindowTitle(window, title.c_str());
         }
     }

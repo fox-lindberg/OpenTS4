@@ -50,6 +50,7 @@ void build_hud_overlay(
     render::UiBatch& ui,
     HudState& state,
     const protocol::LiveSnapshot& snap,
+    const std::vector<std::string>& stbl_tips,
     size_t resolved_modls,
     size_t missed_modls,
     size_t tex_count,
@@ -57,52 +58,40 @@ void build_hud_overlay(
     float vw,
     float vh
 ) {
+    (void)resolved_modls;
+    (void)missed_modls;
+    (void)tex_count;
     ui.begin(vw, vh);
     state.buttons.clear();
 
-    // --- P6: LOADING SCREEN (spinning 3D plumbob renders behind this overlay) ---
+    // --- LOADING SCREEN (real STBL tips from Strings_ENG_US.package) ---
     if (state.screen == ViewerScreen::Loading) {
-        static const char* kTips[] = {
-            "CONNECTING TO REAL MAXIS PYTHON 3.7 ENGINE...",
-            "RESOLVING OBJD -> MODL -> MATD -> DST FROM YOUR ARCHIVES.",
-            "TIP: PRESS SPACE/1/2/3 TO CONTROL SIMULATION SPEED.",
-            "TIP: PAGEUP/PAGEDOWN CYCLES FLOOR LEVELS, TAB SWITCHES SIMS.",
-        };
-        const size_t ti = (now_ms / 2400) % 4;
-        const std::string title = "OPENTS4";
+        const std::string title = "THE SIMS 4";
         ui.text((vw - title.size() * 6.0f * 5.0f) * 0.5f, 64.0f, 5.0f, title, 0.45f, 0.95f, 0.55f, 1.0f);
-        const std::string tip = kTips[ti];
-        ui.text((vw - tip.size() * 6.0f * 2.0f) * 0.5f, vh - 110.0f, 2.0f, tip, 0.90f, 0.95f, 1.0f, 0.95f);
-        const std::string st = "LOADED OBJS: " + std::to_string(snap.lot_objects.size())
-                             + "  |  STATE: " + snap.zone_state;
-        ui.text((vw - st.size() * 6.0f * 1.8f) * 0.5f, vh - 72.0f, 1.8f, st, 0.65f, 0.80f, 0.95f, 0.90f);
-        draw_btn(ui, state, vw - 220.0f, vh - 68.0f, 190.0f, 42.0f, "skip_load", "ENTER GAME", 0.16f, 0.58f, 0.30f);
+        if (!stbl_tips.empty()) {
+            const std::string& tip = stbl_tips[(now_ms / 3200) % stbl_tips.size()];
+            ui.text((vw - tip.size() * 6.0f * 1.8f) * 0.5f, vh - 110.0f, 1.8f, tip, 0.92f, 0.96f, 1.0f, 0.96f);
+        }
+        draw_btn(ui, state, vw - 220.0f, vh - 68.0f, 190.0f, 42.0f, "skip_load", "PLAY", 0.16f, 0.58f, 0.30f);
         return;
     }
 
-    // --- P6: MAIN MENU (household showcase visible behind overlay) ---
+    // --- MAIN MENU (real household name, real funds, real version) ---
     if (state.screen == ViewerScreen::MainMenu) {
-        ui.rect(0.0f, 0.0f, 380.0f, vh, 0.06f, 0.11f, 0.22f, 0.86f);
-        ui.text(32.0f, 38.0f, 4.0f, "OPENTS4", 0.42f, 0.95f, 0.52f, 1.0f);
-        const std::string hh = snap.household_name.empty() ? "NO HOUSEHOLD" : ("THE " + snap.household_name + " HOUSEHOLD");
-        ui.text(32.0f, 118.0f, 2.0f, hh, 0.94f, 0.97f, 1.0f, 1.0f);
+        ui.rect(0.0f, 0.0f, 360.0f, vh, 0.06f, 0.11f, 0.22f, 0.84f);
+        ui.text(32.0f, 38.0f, 3.6f, "THE SIMS 4", 0.42f, 0.95f, 0.52f, 1.0f);
+        const std::string hh = snap.household_name.empty() ? "" : ("THE " + snap.household_name + " HOUSEHOLD");
+        if (!hh.empty()) {
+            ui.text(32.0f, 118.0f, 1.9f, hh, 0.94f, 0.97f, 1.0f, 1.0f);
+        }
         ui.text(32.0f, 146.0f, 2.2f, format_funds(snap.funds), 0.45f, 0.95f, 0.55f, 1.0f);
 
-        draw_btn(ui, state, 32.0f, 200.0f, 300.0f, 52.0f, "resume", "RESUME GAME", 0.16f, 0.60f, 0.32f, 0.95f, 2.4f);
-        draw_btn(ui, state, 32.0f, 268.0f, 300.0f, 44.0f, "build_buy", "BUILD / BUY", 0.14f, 0.34f, 0.58f);
-        draw_btn(ui, state, 32.0f, 326.0f, 300.0f, 44.0f, "options", "GAME OPTIONS", 0.18f, 0.24f, 0.36f);
-        draw_btn(ui, state, 32.0f, 384.0f, 300.0f, 44.0f, "exit", "EXIT GAME", 0.42f, 0.16f, 0.18f);
+        draw_btn(ui, state, 32.0f, 200.0f, 290.0f, 52.0f, "resume", "RESUME GAME", 0.16f, 0.60f, 0.32f, 0.95f, 2.2f);
+        draw_btn(ui, state, 32.0f, 268.0f, 290.0f, 44.0f, "build_buy", "BUILD / BUY", 0.14f, 0.34f, 0.58f);
+        draw_btn(ui, state, 32.0f, 326.0f, 290.0f, 44.0f, "options", "GAME OPTIONS", 0.18f, 0.24f, 0.36f);
+        draw_btn(ui, state, 32.0f, 384.0f, 290.0f, 44.0f, "exit", "EXIT GAME", 0.42f, 0.16f, 0.18f);
 
-        // Right-side OpenTS4 info cards (replacing EA promo cards).
-        const float cx = vw - 316.0f;
-        ui.rect(cx, 32.0f, 286.0f, 112.0f, 0.08f, 0.13f, 0.22f, 0.88f);
-        ui.border(cx, 32.0f, 286.0f, 112.0f, 2.0f, 0.35f, 0.65f, 0.95f, 0.7f);
-        ui.text(cx + 16.0f, 48.0f, 1.8f, "LIVE LOT STATUS", 0.45f, 0.95f, 0.55f, 1.0f);
-        ui.text(cx + 16.0f, 76.0f, 1.5f, "STATE: " + snap.zone_state, 0.92f, 0.95f, 1.0f, 0.95f);
-        ui.text(cx + 16.0f, 96.0f, 1.5f, "OBJS: " + std::to_string(snap.lot_objects.size()) + "  MODL: " + std::to_string(resolved_modls), 0.92f, 0.95f, 1.0f, 0.95f);
-        ui.text(cx + 16.0f, 116.0f, 1.5f, "TEX: " + std::to_string(tex_count) + "  MISS: " + std::to_string(missed_modls), 0.92f, 0.95f, 1.0f, 0.95f);
-
-        ui.text(32.0f, vh - 36.0f, 1.6f, "VERSION 1.130.87.1220 COMPAT  |  CLEAN-ROOM METAL", 0.72f, 0.80f, 0.90f, 0.85f);
+        ui.text(32.0f, vh - 36.0f, 1.6f, "VERSION 1.130.87.1220", 0.72f, 0.80f, 0.90f, 0.85f);
         return;
     }
 
