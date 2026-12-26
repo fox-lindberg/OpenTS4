@@ -72,10 +72,10 @@ bool decode_casp(
     size_t cur = tp + 1;
     out.tgi_table.reserve(count);
     for (uint8_t i = 0; i < count && cur + 16 <= data.size(); ++i) {
-        // CASP TGI order in TS4 is (u64 instance, u32 type, u32 group) when version >= 0x20.
+        // CASP TGI order in TS4 is (u64 instance, u32 group, u32 type).
         const uint64_t inst = read_u64_le(data.data() + cur);
-        const uint32_t type = read_u32_le(data.data() + cur + 8);
-        const uint32_t group = read_u32_le(data.data() + cur + 12);
+        const uint32_t group = read_u32_le(data.data() + cur + 8);
+        const uint32_t type = read_u32_le(data.data() + cur + 12);
         core::TgiKey k{type, group, inst};
         out.tgi_table.push_back(k);
         if (type == kResourceTypeGeom) {

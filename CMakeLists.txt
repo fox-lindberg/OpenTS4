@@ -69,8 +69,10 @@ target_link_libraries(opents4_protocol
 
 # Layer 2b: Clean-room Scaleform GFx v15 / SWF parser & UI.package bridge.
 add_library(opents4_gfx STATIC
-    src/gfx/swf_stream.cpp
+    src/gfx/abc_parser.cpp
     src/gfx/gfx_movie.cpp
+    src/gfx/gfx_sprite_atlas.cpp
+    src/gfx/swf_stream.cpp
 )
 target_include_directories(opents4_gfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(opents4_gfx

@@ -121,10 +121,10 @@ int run_gfx_world_tests() {
         for (char ch : nm) { c.push_back(0); c.push_back(static_cast<uint8_t>(ch)); }
         const uint32_t rel_tgi = static_cast<uint32_t>(c.size() - 8);
         std::memcpy(c.data() + 4, &rel_tgi, 4);
-        c.push_back(1); // 1 TGI entry
+        c.push_back(1); // 1 TGI entry: (u64 instance, u32 group, u32 type)
         push_u64(c, 0xAABBCCDDEEFF0011ULL);
-        push_u32(c, opents4::assets::kResourceTypeGeom);
         push_u32(c, 0u);
+        push_u32(c, opents4::assets::kResourceTypeGeom);
 
         opents4::assets::DecodedCasp casp;
         std::string err;
