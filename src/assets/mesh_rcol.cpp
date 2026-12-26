@@ -308,8 +308,10 @@ bool decode_rcol_submeshes(
             const int vrtf_ref = resolve_chunk_idx(read_u32_le(ep + 0x08));
             const int vbuf_ref = resolve_chunk_idx(read_u32_le(ep + 0x0C));
             const int ibuf_ref = resolve_chunk_idx(read_u32_le(ep + 0x10));
-            const uint32_t start_idx  = read_u32_le(ep + 0x1C);
-            const uint32_t prim_count = read_u32_le(ep + 0x28);
+            const uint32_t start_idx    = read_u32_le(ep + 0x1C);
+            const uint32_t vertex_count = read_u32_le(ep + 0x28);
+            const uint32_t prim_count   = read_u32_le(ep + 0x2C);
+            (void)vertex_count;
 
             pos += 4 + entry_len;
 

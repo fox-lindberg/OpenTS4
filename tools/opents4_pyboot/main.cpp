@@ -837,6 +837,7 @@ int main(int argc, char** argv) {
                         while (lr.read_next(lf, perr)) {
                             if (lf.field_number != 1) continue; // ObjectList.objects (ObjectData)
                             uint64_t oid = 0, oguid = 0;
+                            uint32_t mat_var = 0, geo_state = 0;
                             int level = 0;
                             float scale = 1.0f, px = 0.0f, py_pos = 0.0f, pz = 0.0f;
                             float qx = 0.0f, qy = 0.0f, qz = 0.0f, qw = 1.0f;
@@ -847,6 +848,8 @@ int main(int argc, char** argv) {
                                 if (of.field_number == 1) oid = of.varint_value;
                                 else if (of.field_number == 9) level = static_cast<int>(static_cast<int64_t>(of.varint_value));
                                 else if (of.field_number == 10) scale = f32(of.fixed32_value);
+                                else if (of.field_number == 21) mat_var = static_cast<uint32_t>(of.varint_value);
+                                else if (of.field_number == 25) geo_state = static_cast<uint32_t>(of.varint_value);
                                 else if (of.field_number == 30) oguid = of.varint_value;
                                 else if (of.field_number == 5) {
                                     // ObjectData.position (Transform: field 1 = Vector3 translation, field 2 = Quaternion orientation).
@@ -885,7 +888,8 @@ int main(int argc, char** argv) {
                                 py_list << '(' << oid << ',' << oguid << ','
                                         << px << ',' << py_pos << ',' << pz << ','
                                         << level << ',' << (scale > 0.0f ? scale : 1.0f) << ','
-                                        << qx << ',' << qy << ',' << qz << ',' << qw << ')';
+                                        << qx << ',' << qy << ',' << qz << ',' << qw << ','
+                                        << mat_var << ',' << geo_state << ')';
                                 sum_x += px;
                                 sum_z += pz;
                                 ++obj_count;
@@ -972,9 +976,9 @@ int main(int argc, char** argv) {
             "                len(_hm) if _hm else 0, len(_sm) if _sm else 0,\n"
             "                getattr(_z, 'world_id', 0) if _z else 0,\n"
             "                getattr(_z, 'lot_id', 0) if _z else 0, _o4_clock_speed)]\n"
-            "            for _oid, _oguid, _ox, _oy, _oz, _olv, _osc, _qx, _qy, _qz, _qw in _o4_lot_objs[:800]:\n"
-            "                _lines.append('OBJ\\t%d\\t%d\\t%.3f\\t%.3f\\t%.3f\\t%d\\t%.2f\\t%.4f\\t%.4f\\t%.4f\\t%.4f' % (\n"
-            "                    _oid, _oguid, _ox, _oy, _oz, _olv, _osc, _qx, _qy, _qz, _qw))\n"
+            "            for _oid, _oguid, _ox, _oy, _oz, _olv, _osc, _qx, _qy, _qz, _qw, _mv, _gs in _o4_lot_objs[:800]:\n"
+            "                _lines.append('OBJ\\t%d\\t%d\\t%.3f\\t%.3f\\t%.3f\\t%d\\t%.2f\\t%.4f\\t%.4f\\t%.4f\\t%.4f\\t%d\\t%d' % (\n"
+            "                    _oid, _oguid, _ox, _oy, _oz, _olv, _osc, _qx, _qy, _qz, _qw, _mv, _gs))\n"
             "            if _hh is not None:\n"
             "                _sims = list(_hh)\n"
             "                _cnt = max(1, len(_sims))\n"

@@ -38,6 +38,8 @@ struct LiveObjectInfo {
     float qw = 1.0f;
     int level = 0;
     float scale = 1.0f;
+    uint32_t material_variant = 0;
+    uint32_t geometry_state = 0;
 };
 
 struct LiveSnapshot {
@@ -121,6 +123,10 @@ inline bool apply_snapshot_line(const std::string& raw_line, LiveSnapshot& pendi
             obj.qy = std::strtof(cols[9].c_str(), nullptr);
             obj.qz = std::strtof(cols[10].c_str(), nullptr);
             obj.qw = std::strtof(cols[11].c_str(), nullptr);
+        }
+        if (cols.size() >= 14) {
+            obj.material_variant = static_cast<uint32_t>(std::strtoul(cols[12].c_str(), nullptr, 10));
+            obj.geometry_state = static_cast<uint32_t>(std::strtoul(cols[13].c_str(), nullptr, 10));
         }
         pending.lot_objects.push_back(obj);
     }
