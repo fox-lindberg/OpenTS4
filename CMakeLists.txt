@@ -30,9 +30,12 @@ target_link_libraries(opents4_core PRIVATE opents4_warnings)
 
 # Layer 1: Asset readers (DBPF 2.1, decompression, STBL, RCOL, mesh, DDS, GFX, ResourceManager, Resource.cfg).
 add_library(opents4_assets STATIC
+    src/assets/architecture.cpp
     src/assets/compression.cpp
     src/assets/dbpf.cpp
+    src/assets/dbpf_writer.cpp
     src/assets/dds.cpp
+    src/assets/geom.cpp
     src/assets/gfx.cpp
     src/assets/matd.cpp
     src/assets/mesh_rcol.cpp
@@ -137,8 +140,17 @@ target_link_libraries(opents4_render
     PRIVATE opents4_warnings
 )
 
+# Layer 3d: Audio synthesis & optional SDL3 AudioStream mixer (Milestone B8).
+add_library(opents4_audio STATIC
+    src/audio/audio_engine.cpp
+)
+target_include_directories(opents4_audio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(opents4_audio PRIVATE opents4_warnings)
+
 find_package(SDL3 QUIET)
 if(SDL3_FOUND)
+    target_compile_definitions(opents4_audio PRIVATE OPENTS4_WITH_SDL3_AUDIO)
+    target_link_libraries(opents4_audio PRIVATE SDL3::SDL3)
     # Hardware-accelerated SDL_GPU (Metal) renderer library shared by viewers.
     add_library(opents4_gpu STATIC
         src/render/gpu_renderer.cpp
@@ -198,7 +210,8 @@ add_executable(opents4_tests
     tests/test_m8.cpp
     tests/test_m9.cpp
     tests/test_b1_b6.cpp
+    tests/test_b4_b10.cpp
 )
 target_include_directories(opents4_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(opents4_tests PRIVATE opents4_render opents4_sim opents4_runtime opents4_world opents4_protocol opents4_assets opents4_core ZLIB::ZLIB opents4_warnings)
+target_link_libraries(opents4_tests PRIVATE opents4_render opents4_audio opents4_sim opents4_runtime opents4_world opents4_protocol opents4_assets opents4_core ZLIB::ZLIB opents4_warnings)
 add_test(NAME opents4_tests COMMAND opents4_tests)

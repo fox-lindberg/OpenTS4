@@ -17,6 +17,7 @@ int run_m7_tests();
 int run_m8_tests();
 int run_m9_tests();
 int run_b1_b6_tests();
+int run_b4_b10_tests();
 
 int main() {
     int failures = 0;
@@ -32,6 +33,7 @@ int main() {
     failures += run_m8_tests();
     failures += run_m9_tests();
     failures += run_b1_b6_tests();
+    failures += run_b4_b10_tests();
 
     if (failures == 0) {
         std::cout << "All OpenTS4 tests passed.\n";
