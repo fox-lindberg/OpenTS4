@@ -121,7 +121,21 @@ int main(int argc, char** argv) {
                 std::cout << "  ext T=0x" << std::hex << er.type << " I=0x" << er.instance
                           << " G=0x" << er.group << std::dec << '\n';
             }
-            // Dump first MATD chunk with length >= 200 to inspect MTNF parameter layout.
+            // Dump MLOD chunk hex (mesh group table) + first MATD chunk with length >= 200.
+            for (const auto& ch : rcol.chunks()) {
+                if (ch.tag_string() == "MLOD" && ch.length >= 32) {
+                    const size_t n = std::min<size_t>(ch.length, 256);
+                    std::cout << "  MLOD hex (" << n << "/" << ch.length << "): ";
+                    for (size_t b = 0; b < n; ++b) {
+                        const uint8_t v = raw[ch.position + b];
+                        constexpr char hx[] = "0123456789abcdef";
+                        std::cout << hx[v >> 4] << hx[v & 15];
+                        if ((b + 1) % 4 == 0) std::cout << ' ';
+                    }
+                    std::cout << '\n';
+                    break;
+                }
+            }
             for (const auto& ch : rcol.chunks()) {
                 if (ch.tag_string() == "MATD" && ch.length >= 200) {
                     const size_t n = std::min<size_t>(ch.length, 160);

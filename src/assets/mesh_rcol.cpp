@@ -259,6 +259,110 @@ bool decode_rcol_submeshes(
         m.radius = std::max(0.05f, (mx - mn).length() * 0.5f);
     };
 
+    auto resolve_chunk_idx = [&](uint32_t ref) -> int {
+        if ((ref & 0xF0000000u) != 0x10000000u) return -1;
+        const uint32_t idx = ref & 0x0FFFFFFFu;
+        return (idx < chunks.size()) ? static_cast<int>(idx) : -1;
+    };
+
+    // Resolve a MATD or MTST (material state set) chunk reference to a concrete MATD chunk index.
+    auto resolve_matd_idx = [&](int ref_idx) -> int {
+        if (ref_idx < 0 || static_cast<size_t>(ref_idx) >= chunks.size()) return -1;
+        const auto& ch = chunks[static_cast<size_t>(ref_idx)];
+        const std::string t = ch.tag_string();
+        if (t == "MATD" && ch.length >= 44) return ref_idx;
+        if (t == "MTST" && ch.length >= 24) {
+            // MTST lists state entries referencing internal MATD chunks (0x100000xx).
+            for (size_t off = 12; off + 4 <= ch.length; off += 4) {
+                const uint32_t val = read_u32_le(rcol_data.data() + ch.position + off);
+                const int mi = resolve_chunk_idx(val);
+                if (mi >= 0 && chunks[static_cast<size_t>(mi)].tag_string() == "MATD" &&
+                    chunks[static_cast<size_t>(mi)].length >= 44) {
+                    return mi;
+                }
+            }
+        }
+        return -1;
+    };
+
+    // Preferred path: parse the explicit MLOD mesh group table so shared VBUF/IBUF pairs
+    // (like plate + food!) split cleanly into separate submeshes with their own MATD.
+    for (const auto& mch : chunks) {
+        if (mch.tag_string() != "MLOD" || mch.length < 16) continue;
+        const uint8_t* mp = rcol_data.data() + mch.position;
+        const uint32_t mesh_count = read_u32_le(mp + 8);
+        if (mesh_count == 0 || mesh_count > 256) continue;
+
+        size_t pos = 12;
+        for (uint32_t gi = 0; gi < mesh_count && pos + 4 <= mch.length; ++gi) {
+            const uint32_t entry_len = read_u32_le(mp + pos);
+            if (entry_len < 48 || pos + 4 + entry_len > mch.length) break;
+
+            const uint8_t* ep = mp + pos + 4;
+            const int mat_ref  = resolve_chunk_idx(read_u32_le(ep + 0x04));
+            const int vrtf_ref = resolve_chunk_idx(read_u32_le(ep + 0x08));
+            const int vbuf_ref = resolve_chunk_idx(read_u32_le(ep + 0x0C));
+            const int ibuf_ref = resolve_chunk_idx(read_u32_le(ep + 0x10));
+            const uint32_t start_idx  = read_u32_le(ep + 0x1C);
+            const uint32_t prim_count = read_u32_le(ep + 0x28);
+
+            pos += 4 + entry_len;
+
+            // Skip dropshadow groups (no VRTF chunk).
+            if (vrtf_ref < 0 || vbuf_ref < 0 || ibuf_ref < 0 || prim_count == 0) continue;
+
+            const auto& vch = chunks[static_cast<size_t>(vrtf_ref)];
+            const auto& bch = chunks[static_cast<size_t>(vbuf_ref)];
+            const auto& ich = chunks[static_cast<size_t>(ibuf_ref)];
+            if (vch.tag_string() != "VRTF" || bch.tag_string() != "VBUF" || ich.tag_string() != "IBUF") {
+                continue;
+            }
+
+            VertexFormat fmt{};
+            std::vector<core::Vec3> positions;
+            std::vector<core::Vec2> uvs;
+            std::vector<uint32_t> indices;
+            std::string fe, ve, ie;
+            if (!decode_vrtf(rcol_data.subspan(vch.position, vch.length), fmt, fe) ||
+                !decode_vbuf_with_format(rcol_data.subspan(bch.position, bch.length), fmt, positions, uvs, ve) ||
+                !decode_ibuf_indices(rcol_data.subspan(ich.position, ich.length), indices, ie)) {
+                continue;
+            }
+
+            const uint32_t vmax = static_cast<uint32_t>(positions.size());
+            const size_t i_start = static_cast<size_t>(start_idx);
+            const size_t i_end = std::min(indices.size(), i_start + static_cast<size_t>(prim_count) * 3);
+            std::vector<uint32_t> sub_indices;
+            if (i_start < i_end) {
+                sub_indices.reserve(i_end - i_start);
+                for (size_t k = i_start; k + 2 < i_end; k += 3) {
+                    const uint32_t i0 = indices[k + 0];
+                    const uint32_t i1 = indices[k + 1];
+                    const uint32_t i2 = indices[k + 2];
+                    if (i0 < vmax && i1 < vmax && i2 < vmax) {
+                        sub_indices.push_back(i0);
+                        sub_indices.push_back(i1);
+                        sub_indices.push_back(i2);
+                    }
+                }
+            }
+            if (sub_indices.empty()) continue;
+
+            DecodedMesh m{};
+            m.positions = std::move(positions);
+            m.uvs = std::move(uvs);
+            m.indices = std::move(sub_indices);
+            m.stride = fmt.stride;
+            m.matd_chunk_index = resolve_matd_idx(mat_ref);
+            compute_bounds(m);
+            out_submeshes.push_back(std::move(m));
+        }
+        if (!out_submeshes.empty()) {
+            return true;
+        }
+    }
+
+    // Fallback: pair sequential VRTF/VBUF/IBUF chunks when no MLOD group table is present.
     for (size_t i = 0; i < chunks.size(); ++i) {
         const auto span = rcol_data.subspan(chunks[i].position, chunks[i].length);
         const std::string tag = chunks[i].tag_string();
