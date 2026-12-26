@@ -86,7 +86,7 @@ Tracks every real blocker encountered while booting *The Sims 4* `1.130.87.1220`
 | 29t | `IndexError: tuple index out of range` (`world/lot.py:250` — `get_default_position`) | `zone_spin_up_service.py:450` -> `zone_director.on_startup` | **RESOLVED!** Populated 4-corner `Vector3` geometry on `_lot.Lot`! |
 | 29u | `AttributeError: '_O4Vec3' object has no attribute 'magnitude'` (`sims4/math.py:165`) | `zone_spin_up_service.py:450` -> `world/lot.py:257` | **RESOLVED!** Added `magnitude()`, `magnitude_squared()`, `magnitude_2d()`, `magnitude_2d_squared()` to `_O4Vec2`/`_O4Vec3`; **`zone_director.on_startup()` passed cleanly**, jumping `zone_spin_up_service` from line **`450 -> 650`**! |
 | 29v | `TypeError: '<' not supported between instances of 'NoneType' and 'int'` (`zone_spin_up_service.py:650` — `_WaitForNavmeshState`) | `zone_spin_up_service.py:650` -> `_pathing.get_last_fence` | **RESOLVED!** Monotonic navmesh fence counter (`add_fence` / `get_last_fence`) cleared `_WaitForNavmeshState` and jumped **`650 -> 966`**, reaching **`ZoneState.ALL_SIMS_SPAWNED = 4`**! |
-| 29w | `AttributeError: 'Lot' object has no attribute 'get_object_count_by_tags'` (`zone_modifier.py:412`) | `zone_spin_up_service.py:966` -> `zone_modifier_service.spin_up` | Added `get_object_count_by_tags` / `get_objects_by_tags` to `_lot.Lot` in `py_mod_runtime_util.cpp`. Re-testing toward `HITTING_THEIR_MARKS` / `RUNNING`. |
+| 29w | `AttributeError: 'Lot' object has no attribute 'get_object_count_by_tags'` (`zone_modifier.py:412`) | `zone_spin_up_service.py:966` -> `zone_modifier_service.spin_up` | Return `{}` (tag->count dict) from `_lot.Lot.get_object_count_by_tags`. Re-testing toward `HITTING_THEIR_MARKS` / `RUNNING`. |
 
 ---
 

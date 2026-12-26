@@ -208,7 +208,7 @@ PyMODINIT_FUNC PyInit__lot(void) {
         "    def set_front_side(self, side): self.front_side = side\n"
         "    def get_front_side(self): return self.front_side\n"
         "    def get_lot_level_height(self, level): return float(level) * 3.0\n"
-        "    def get_object_count_by_tags(self, *a, **k): return 0\n"
+        "    def get_object_count_by_tags(self, *a, **k): return {}\n"
         "    def get_objects_by_tags(self, *a, **k): return ()\n"
     );
     PyObject* m = PyImport_AddModule("__main__");
