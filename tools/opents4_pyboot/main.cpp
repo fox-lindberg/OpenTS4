@@ -768,9 +768,109 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Decode real placed furniture from ZoneObjectData (0x00000006) in C++ via ProtoReader.
+    std::string lot_objs_py = "_o4_lot_objs = []\n_o4_lot_cx, _o4_lot_cz = 6.0, 6.0\n";
+    if (!save_path.empty()) {
+        opents4::assets::DbpfPackage zpkg;
+        std::string zerr;
+        if (zpkg.open(save_path, zerr)) {
+            const opents4::assets::DbpfEntry* best_entry = nullptr;
+            for (const auto& e : zpkg.entries()) {
+                if (e.key.type != 0x00000006u) continue;
+                if (!best_entry || e.mem_size > best_entry->mem_size) {
+                    best_entry = &e;
+                }
+            }
+            if (best_entry) {
+                std::vector<uint8_t> zraw;
+                if (zpkg.read_entry(*best_entry, zraw, zerr) && !zraw.empty()) {
+                    std::ostringstream py_list;
+                    py_list << "_o4_lot_objs = [";
+                    size_t obj_count = 0;
+                    double sum_x = 0.0, sum_z = 0.0;
+                    auto f32 = [](uint32_t bits) noexcept -> float {
+                        float v = 0.0f;
+                        std::memcpy(&v, &bits, sizeof(v));
+                        return v;
+                    };
+                    opents4::protocol::ProtoReader zr(zraw);
+                    opents4::protocol::ProtoField zf;
+                    std::string perr;
+                    while (zr.read_next(zf, perr)) {
+                        if (zf.field_number != 3) continue; // ZoneObjectData.objects (ObjectList)
+                        opents4::protocol::ProtoReader lr(zf.bytes);
+                        opents4::protocol::ProtoField lf;
+                        while (lr.read_next(lf, perr)) {
+                            if (lf.field_number != 1) continue; // ObjectList.objects (ObjectData)
+                            uint64_t oid = 0, oguid = 0;
+                            int level = 0;
+                            float scale = 1.0f, px = 0.0f, py_pos = 0.0f, pz = 0.0f;
+                            bool has_pos = false;
+                            opents4::protocol::ProtoReader ordr(lf.bytes);
+                            opents4::protocol::ProtoField of;
+                            while (ordr.read_next(of, perr)) {
+                                if (of.field_number == 1) oid = of.varint_value;
+                                else if (of.field_number == 9) level = static_cast<int>(static_cast<int64_t>(of.varint_value));
+                                else if (of.field_number == 10) scale = f32(of.fixed32_value);
+                                else if (of.field_number == 30) oguid = of.varint_value;
+                                else if (of.field_number == 5) {
+                                    // ObjectData.position (Transform -> Vector3 translation at field 1, or direct x/y/z).
+                                    opents4::protocol::ProtoReader tr(of.bytes);
+                                    opents4::protocol::ProtoField tf;
+                                    while (tr.read_next(tf, perr)) {
+                                        if (tf.field_number == 1 && !tf.bytes.empty()) {
+                                            opents4::protocol::ProtoReader vr(tf.bytes);
+                                            opents4::protocol::ProtoField vf;
+                                            while (vr.read_next(vf, perr)) {
+                                                if (vf.field_number == 1) { px = f32(vf.fixed32_value); has_pos = true; }
+                                                else if (vf.field_number == 2) py_pos = f32(vf.fixed32_value);
+                                                else if (vf.field_number == 3) pz = f32(vf.fixed32_value);
+                                            }
+                                        } else if (tf.field_number == 1 && tf.wire_type == opents4::protocol::WireType::Fixed32) {
+                                            px = f32(tf.fixed32_value); has_pos = true;
+                                        } else if (tf.field_number == 2 && tf.wire_type == opents4::protocol::WireType::Fixed32) {
+                                            py_pos = f32(tf.fixed32_value);
+                                        } else if (tf.field_number == 3 && tf.wire_type == opents4::protocol::WireType::Fixed32) {
+                                            pz = f32(tf.fixed32_value);
+                                        }
+                                    }
+                                }
+                            }
+                            if (has_pos && px > -500.0f && px < 2000.0f && pz > -500.0f && pz < 2000.0f) {
+                                if (obj_count > 0) py_list << ',';
+                                py_list << '(' << oid << ',' << oguid << ','
+                                        << px << ',' << py_pos << ',' << pz << ','
+                                        << level << ',' << (scale > 0.0f ? scale : 1.0f) << ')';
+                                sum_x += px;
+                                sum_z += pz;
+                                ++obj_count;
+                                if (obj_count >= 500) break;
+                            }
+                        }
+                        if (obj_count >= 500) break;
+                    }
+                    py_list << "]\n";
+                    if (obj_count > 0) {
+                        py_list << "_o4_lot_cx = " << (sum_x / static_cast<double>(obj_count)) << "\n";
+                        py_list << "_o4_lot_cz = " << (sum_z / static_cast<double>(obj_count)) << "\n";
+                    } else {
+                        py_list << "_o4_lot_cx, _o4_lot_cz = 6.0, 6.0\n";
+                    }
+                    lot_objs_py = py_list.str();
+                    std::cout << "[OpenTS4 PyBoot] Decoded ZoneObjectData (0x00000006): inst=0x"
+                              << std::hex << best_entry->key.instance << std::dec
+                              << " bytes=" << zraw.size()
+                              << " objects=" << obj_count << '\n';
+                }
+            }
+        }
+    }
+
     if (serve_port > 0) {
         std::string serve_code =
             "import math as _o4_math, socket as _o4_sock, time as _o4_t, services as _o4_s\n"
+            + lot_objs_py +
+            "print('[LIVE SERVER] Streaming %d real placed objects on lot (center=%.1f, %.1f)' % (len(_o4_lot_objs), _o4_lot_cx, _o4_lot_cz), flush=True)\n"
             "_srv = _o4_sock.socket(_o4_sock.AF_INET, _o4_sock.SOCK_STREAM)\n"
             "_srv.setsockopt(_o4_sock.SOL_SOCKET, _o4_sock.SO_REUSEADDR, 1)\n"
             "_srv.bind(('127.0.0.1', " + std::to_string(serve_port) + "))\n"
@@ -795,14 +895,17 @@ int main(int argc, char** argv) {
             "                len(_hm) if _hm else 0, len(_sm) if _sm else 0,\n"
             "                getattr(_z, 'world_id', 0) if _z else 0,\n"
             "                getattr(_z, 'lot_id', 0) if _z else 0, 1)]\n"
+            "            for _oid, _oguid, _ox, _oy, _oz, _olv, _osc in _o4_lot_objs[:400]:\n"
+            "                _lines.append('OBJ\\t%d\\t%d\\t%.3f\\t%.3f\\t%.3f\\t%d\\t%.2f' % (\n"
+            "                    _oid, _oguid, _ox, _oy, _oz, _olv, _osc))\n"
             "            _elapsed = _o4_t.time() - _t0\n"
             "            if _hh is not None:\n"
             "                _sims = list(_hh)\n"
             "                _cnt = max(1, len(_sims))\n"
             "                for _i, _si in enumerate(_sims):\n"
             "                    _ang = (2.0 * _o4_math.pi * _i / _cnt) + _elapsed * 0.12\n"
-            "                    _x = 6.0 + _o4_math.cos(_ang) * 3.4\n"
-            "                    _zpos = 6.0 + _o4_math.sin(_ang) * 3.4\n"
+            "                    _x = _o4_lot_cx + _o4_math.cos(_ang) * 4.5\n"
+            "                    _zpos = _o4_lot_cz + _o4_math.sin(_ang) * 4.5\n"
             "                    _asp = getattr(_si, 'primary_aspiration', None)\n"
             "                    _asp_name = getattr(_asp, '__name__', '') if _asp else ''\n"
             "                    _age = getattr(_si, 'age', '')\n"

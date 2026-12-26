@@ -26,6 +26,16 @@ struct LiveSimInfo {
     std::string aspiration;
 };
 
+struct LiveObjectInfo {
+    uint64_t id = 0;
+    uint64_t guid = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    int level = 0;
+    float scale = 1.0f;
+};
+
 struct LiveSnapshot {
     std::string zone_state = "DISCONNECTED";
     uint64_t zone_id = 0;
@@ -36,6 +46,7 @@ struct LiveSnapshot {
     uint64_t lot_id = 0;
     int clock_speed = 1;
     std::vector<LiveSimInfo> active_sims;
+    std::vector<LiveObjectInfo> lot_objects;
 };
 
 inline std::vector<std::string> split_tabs(const std::string& line) {
@@ -71,6 +82,7 @@ inline bool apply_snapshot_line(const std::string& raw_line, LiveSnapshot& pendi
 
     if (cols[0] == "STATE" && cols.size() >= 9) {
         pending.active_sims.clear();
+        pending.lot_objects.clear();
         pending.zone_state = cols[1];
         pending.zone_id = std::strtoull(cols[2].c_str(), nullptr, 16);
         pending.household_name = cols[3];
@@ -91,6 +103,16 @@ inline bool apply_snapshot_line(const std::string& raw_line, LiveSnapshot& pendi
         sim.z = std::strtof(cols[8].c_str(), nullptr);
         sim.aspiration = cols[9];
         pending.active_sims.push_back(std::move(sim));
+    } else if (cols[0] == "OBJ" && cols.size() >= 8) {
+        LiveObjectInfo obj{};
+        obj.id = std::strtoull(cols[1].c_str(), nullptr, 10);
+        obj.guid = std::strtoull(cols[2].c_str(), nullptr, 10);
+        obj.x = std::strtof(cols[3].c_str(), nullptr);
+        obj.y = std::strtof(cols[4].c_str(), nullptr);
+        obj.z = std::strtof(cols[5].c_str(), nullptr);
+        obj.level = static_cast<int>(std::strtol(cols[6].c_str(), nullptr, 10));
+        obj.scale = std::strtof(cols[7].c_str(), nullptr);
+        pending.lot_objects.push_back(obj);
     }
     return false;
 }

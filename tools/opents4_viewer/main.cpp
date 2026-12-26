@@ -334,10 +334,34 @@ int main(int argc, char** argv) {
         };
 
         if (connect_port > 0 && !live_snap.active_sims.empty()) {
+            // Auto-frame the camera onto the real Connor house objects once received.
+            static bool framed_live_lot = false;
+            if (!framed_live_lot && !live_snap.lot_objects.empty()) {
+                float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+                for (const auto& obj : live_snap.lot_objects) {
+                    sx += obj.x; sy += obj.y; sz += obj.z;
+                }
+                const float inv = 1.0f / static_cast<float>(live_snap.lot_objects.size());
+                camera.target = {sx * inv, sy * inv, sz * inv};
+                camera.distance = 36.0f;
+                framed_live_lot = true;
+            }
+
+            // Render every real placed furniture/object from ZoneObjectData (color-coded by floor).
+            for (const auto& obj : live_snap.lot_objects) {
+                const float hs = 0.35f * std::max(0.4f, std::min(2.5f, obj.scale));
+                const opents4::core::Rect2D obox{obj.x - hs, obj.z - hs, obj.x + hs, obj.z + hs};
+                if (obj.level < 0) SDL_SetRenderDrawColor(renderer, 70, 120, 210, 200);
+                else if (obj.level == 0) SDL_SetRenderDrawColor(renderer, 230, 165, 85, 220);
+                else if (obj.level == 1) SDL_SetRenderDrawColor(renderer, 120, 210, 235, 220);
+                else SDL_SetRenderDrawColor(renderer, 200, 165, 240, 220);
+                draw_box_3d(renderer, camera, fw, fh, obox, obj.y, obj.y + 1.0f);
+            }
+
             // Render all real Sims from the live Maxis Python household.
             for (size_t i = 0; i < live_snap.active_sims.size(); ++i) {
                 const auto& ls = live_snap.active_sims[i];
-                const float ty = zone.terrain().sample_height(ls.x, ls.z);
+                const float ty = live_snap.lot_objects.empty() ? zone.terrain().sample_height(ls.x, ls.z) : ls.y;
                 draw_sim_marker({ls.x, ty, ls.z}, i == selected_sim_idx, ls.first_name);
             }
 
@@ -350,7 +374,8 @@ int main(int argc, char** argv) {
                 "OpenTS4 LIVE | State: " + live_snap.zone_state
                 + " | Household: " + live_snap.household_name
                 + " | Sims: " + std::to_string(live_snap.total_sim_infos)
-                + " | Households: " + std::to_string(live_snap.total_households);
+                + " | Households: " + std::to_string(live_snap.total_households)
+                + " | Objects: " + std::to_string(live_snap.lot_objects.size());
             SDL_RenderDebugText(renderer, 14.0f, 12.0f, hud_line1.c_str());
             if (selected_sim_idx < live_snap.active_sims.size()) {
                 const auto& sel = live_snap.active_sims[selected_sim_idx];
