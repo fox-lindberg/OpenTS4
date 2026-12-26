@@ -81,6 +81,11 @@ bool decode_vrtf(
             out_fmt.pos_offset = static_cast<int>(offset);
             out_fmt.pos_type = data_type;
         }
+        // usage 1 = Normal (typically UByte4N/Byte4N at offset 8).
+        if (usage == 1 && data_type != 0 && out_fmt.normal_offset < 0) {
+            out_fmt.normal_offset = static_cast<int>(offset);
+            out_fmt.normal_type = data_type;
+        }
         // usage 2 = TexCoord0 (UV).
         if (usage == 2 && data_type != 0 && out_fmt.uv_offset < 0) {
             out_fmt.uv_offset = static_cast<int>(offset);

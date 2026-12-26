@@ -386,6 +386,7 @@ int main(int argc, char** argv) {
     bool show_wire = false;
     bool use_textures = true;
     bool auto_spin = true;
+    int submesh_filter = -1; // -1 = all submeshes, 0..N-1 = isolate one group/geo_state
     std::vector<opents4::render::ShadedTriangle> tris;
 
     while (running) {
@@ -395,8 +396,11 @@ int main(int argc, char** argv) {
                 running = false;
             } else if (ev.type == SDL_EVENT_KEY_DOWN) {
                 if (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_Q) running = false;
-                else if (ev.key.key == SDLK_RIGHT) { idx = (idx + 1) % decoded.size(); frame_current(); }
-                else if (ev.key.key == SDLK_LEFT) { idx = (idx == 0) ? decoded.size() - 1 : idx - 1; frame_current(); }
+                else if (ev.key.key == SDLK_RIGHT) { idx = (idx + 1) % decoded.size(); submesh_filter = -1; frame_current(); }
+                else if (ev.key.key == SDLK_LEFT) { idx = (idx == 0) ? decoded.size() - 1 : idx - 1; submesh_filter = -1; frame_current(); }
+                else if (ev.key.key == SDLK_G && !current_submeshes.empty()) {
+                    submesh_filter = (submesh_filter + 1 >= static_cast<int>(current_submeshes.size())) ? -1 : (submesh_filter + 1);
+                }
                 else if (ev.key.key == SDLK_W) { show_wire = !show_wire; }
                 else if (ev.key.key == SDLK_T) { use_textures = !use_textures; }
                 else if (ev.key.key == SDLK_A) {
@@ -431,11 +435,15 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 18, 22, 30, 255);
         SDL_RenderClear(renderer);
 
-        // Draw through real per-pixel float32 Z-buffer (fixes all overlap artifacts + UV wrap + cutout).
-        if (rw != fb_w || rh != fb_h || !fb_tex) {
+        // Cap internal CPU Z-buffer to 960x720 (Metal upscales cleanly to Retina) for smooth 60fps.
+        const int target_w = std::min(rw, 960);
+        const int target_h = std::min(rh, 720);
+        const float zfw = static_cast<float>(target_w);
+        const float zfh = static_cast<float>(target_h);
+        if (target_w != fb_w || target_h != fb_h || !fb_tex) {
             if (fb_tex) SDL_DestroyTexture(fb_tex);
-            fb_w = rw;
-            fb_h = rh;
+            fb_w = target_w;
+            fb_h = target_h;
             fb_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, fb_w, fb_h);
             zbuf.resize(fb_w, fb_h);
         }
@@ -443,8 +451,10 @@ int main(int argc, char** argv) {
 
         const auto& mesh = decoded[idx].second;
         if (current_submeshes.size() > 1 && mat_idx == 0) {
-            // Render EVERY submesh together with its own MATD diffuse texture!
-            for (const auto& sr : current_submeshes) {
+            // Render all submeshes (or the isolated group when G is pressed).
+            for (size_t si = 0; si < current_submeshes.size(); ++si) {
+                if (submesh_filter >= 0 && static_cast<int>(si) != submesh_filter) continue;
+                const auto& sr = current_submeshes[si];
                 opents4::render::RgbaTextureView tv{};
                 const opents4::render::RgbaTextureView* tp = nullptr;
                 if (use_textures && !sr.rgba.empty()) {
@@ -455,9 +465,9 @@ int main(int argc, char** argv) {
                     tp = &tv;
                 }
                 opents4::render::build_shaded_triangles(
-                    sr.mesh.positions, sr.mesh.indices, cam, fw, fh, sr.shade, tris, &sr.mesh.uvs);
+                    sr.mesh.positions, sr.mesh.indices, cam, zfw, zfh, sr.shade, tris, &sr.mesh.uvs);
                 for (const auto& t : tris) {
-                    zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tp);
+                    zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tp, sr.shade.base_color);
                 }
             }
         } else {
@@ -471,9 +481,9 @@ int main(int argc, char** argv) {
                 tex_ptr = &tex_view;
             }
             opents4::render::build_shaded_triangles(
-                mesh.positions, mesh.indices, cam, fw, fh, shade_opts, tris, &mesh.uvs);
+                mesh.positions, mesh.indices, cam, zfw, zfh, shade_opts, tris, &mesh.uvs);
             for (const auto& t : tris) {
-                zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tex_ptr);
+                zbuf.rasterize_triangle(t, t.z0, t.z1, t.z2, tex_ptr, shade_opts.base_color);
             }
         }
         if (fb_tex) {
@@ -508,7 +518,7 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 150, 180, 210, 255);
         SDL_RenderDebugText(
             renderer, 12.0f, 26.0f,
-            "Left/Right: model | M: swatch | A: alpha | T: texture | W: wire | S: spin | Drag: orbit");
+            "Left/Right: model | M: swatch | G: group | A: alpha | T: tex | W: wire | S: spin");
 
         SDL_RenderPresent(renderer);
         SDL_Delay(16);

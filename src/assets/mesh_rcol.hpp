@@ -23,15 +23,19 @@ struct VertexFormat {
     uint32_t stride = 8;
     int pos_offset = 0;
     uint8_t pos_type = 7;     // 7 = Short4N (i16x4), 2 = Float3
+    int normal_offset = -1;
+    uint8_t normal_type = 0;  // 8 = UByte4N/Byte4N
     int uv_offset = -1;
     uint8_t uv_type = 0;      // 6 = Short2N (i16x2), 1 = Float2
 };
 
 struct DecodedMesh {
     std::vector<core::Vec3> positions;
+    std::vector<core::Vec3> normals;
     std::vector<core::Vec2> uvs;
     std::vector<uint32_t> indices; // Triangle list (multiple of 3)
     uint32_t stride = 8;
+    uint32_t geo_state_hash = 0;   // Geometry state hash from MLOD (0 = default/always visible)
     int matd_chunk_index = -1;     // Nearest MATD chunk index inside the parent RCOL (-1 if none)
     core::Vec3 min_bounds{};
     core::Vec3 max_bounds{};
