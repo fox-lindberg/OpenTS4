@@ -15,6 +15,16 @@ namespace opents4::runtime::py_shims {
 
 namespace {
 
+long long g_last_fence = 0;
+
+PyObject* py_add_fence(PyObject*, PyObject*, PyObject*) {
+    return PyLong_FromLongLong(++g_last_fence);
+}
+
+PyObject* py_get_last_fence(PyObject*, PyObject*, PyObject*) {
+    return PyLong_FromLongLong(g_last_fence);
+}
+
 PyObject* py_none(PyObject*, PyObject*, PyObject*) { Py_RETURN_NONE; }
 PyObject* py_false(PyObject*, PyObject*, PyObject*) { Py_RETURN_FALSE; }
 PyObject* py_empty_list(PyObject*, PyObject*, PyObject*) { return PyList_New(0); }
@@ -123,7 +133,7 @@ PyMODINIT_FUNC PyInit__placement(void) {
 
 // --- _pathing (55 funcs, 9 types, 78 consts) ---
 PyMethodDef g_pathing_methods[] = {
-    {"add_fence", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
+    {"add_fence", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_add_fence)), METH_VARARGS | METH_KEYWORDS, "Return next monotonic navmesh fence id"},
     {"add_footprint", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"add_portal", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"add_surface", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
@@ -140,7 +150,7 @@ PyMethodDef g_pathing_methods[] = {
     {"get_floor_to_ceiling_distance_at_location", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"get_footprint_polys", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_empty_list)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"get_ladder_levels_and_height", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
-    {"get_last_fence", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
+    {"get_last_fence", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_get_last_fence)), METH_VARARGS | METH_KEYWORDS, "Return last completed navmesh fence id"},
     {"get_min_agent_radius", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"get_portals_in_connectivity_path", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_empty_list)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"get_stair_portal_key_mask", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
