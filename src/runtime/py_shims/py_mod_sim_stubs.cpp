@@ -27,6 +27,8 @@ PyObject* py_zero(PyObject*, PyObject*) { return PyLong_FromLong(0); }
 PyObject* py_zero_float(PyObject*, PyObject*) { return PyFloat_FromDouble(0.0); }
 PyObject* py_empty_list(PyObject*, PyObject*) { return PyList_New(0); }
 
+PyObject* py_zero_pair(PyObject*, PyObject*) { return Py_BuildValue("(ii)", 0, 0); }
+
 PyObject* py_gen_guid(PyObject*, PyObject*) {
     return PyLong_FromUnsignedLongLong(g_next_guid.fetch_add(1, std::memory_order_relaxed));
 }
@@ -212,7 +214,7 @@ PyMethodDef g_zone_methods[] = {
     {"get_lot_description_id", py_zero, METH_VARARGS, "Stub"},
     {"get_rent", py_zero, METH_VARARGS, "Stub"},
     {"get_signed_lease_length", py_zero, METH_VARARGS, "Stub"},
-    {"get_world_and_lot_description_id_from_zone_id", py_none, METH_VARARGS, "Stub"},
+    {"get_world_and_lot_description_id_from_zone_id", py_zero_pair, METH_VARARGS, "Return (world_desc_id, lot_desc_id) tuple"},
     {"get_world_description_id", py_zero, METH_VARARGS, "Stub"},
     {"get_world_id", py_zero, METH_VARARGS, "Stub"},
     {"has_entitlement", py_false, METH_VARARGS, "Stub"},
