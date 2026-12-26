@@ -237,6 +237,16 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 else if (k == SDLK_1) set_speed(1);
                 else if (k == SDLK_2) set_speed(2);
                 else if (k == SDLK_3) set_speed(3);
+            } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_RIGHT) {
+                // Right-click on the lot commands the active Sim to walk to the camera target/floor spot.
+                if (hud.screen == ViewerScreen::Live && !live_snap.active_sims.empty()) {
+                    const auto& sel = live_snap.active_sims[hud.selected_sim_idx];
+                    std::ostringstream cmd;
+                    cmd << "MOVE_TO\t" << sel.id << '\t' << cam.target.x << '\t' << cam.target.z;
+                    client.send_line(cmd.str());
+                    show_toast("MOVE TO: " + sel.first_name, now);
+                    audio_engine.play_ui_click();
+                }
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) {
                 const std::string hit = hit_test_hud(hud, ev.button.x, ev.button.y);
                 if (!hit.empty()) {
