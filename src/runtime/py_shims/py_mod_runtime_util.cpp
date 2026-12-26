@@ -178,6 +178,7 @@ PyMODINIT_FUNC PyInit__lot(void) {
     PyObject* mod = PyModule_Create(&g_lot_mod);
     if (!mod) return nullptr;
     PyRun_SimpleString(
+        "import _math as _o4_m\n"
         "class _O4Lot:\n"
         "    min_level = 0\n"
         "    max_level = 3\n"
@@ -192,13 +193,13 @@ PyMODINIT_FUNC PyInit__lot(void) {
         "    front_side = 0\n"
         "    size_x = 20.0\n"
         "    size_z = 20.0\n"
-        "    corners = ()\n"
+        "    corners = (_o4_m.Vector3(0.0, 0.0, 0.0), _o4_m.Vector3(20.0, 0.0, 0.0), _o4_m.Vector3(20.0, 0.0, 20.0), _o4_m.Vector3(0.0, 0.0, 20.0))\n"
         "    furnished_lot_value = 0\n"
         "    unfurnished_lot_value = 0\n"
-        "    position = None\n"
-        "    orientation = None\n"
-        "    size = None\n"
-        "    center = None\n"
+        "    position = _o4_m.Vector3(10.0, 0.0, 10.0)\n"
+        "    orientation = _o4_m.Quaternion.IDENTITY()\n"
+        "    size = _o4_m.Vector3(20.0, 0.0, 20.0)\n"
+        "    center = _o4_m.Vector3(10.0, 0.0, 10.0)\n"
         "    lot_levels = {}\n"
         "    def __init__(self, *a, **k): pass\n"
         "    def is_position_on_lot(self, pos, *a, **k): return True\n"
