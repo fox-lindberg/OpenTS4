@@ -34,6 +34,7 @@ add_library(opents4_assets STATIC
     src/assets/dbpf.cpp
     src/assets/dds.cpp
     src/assets/gfx.cpp
+    src/assets/matd.cpp
     src/assets/mesh_rcol.cpp
     src/assets/rcol.cpp
     src/assets/resource_cfg.cpp

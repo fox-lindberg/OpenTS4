@@ -21,6 +21,9 @@ struct ShadedTriangle {
     float x0 = 0.0f, y0 = 0.0f;
     float x1 = 0.0f, y1 = 0.0f;
     float x2 = 0.0f, y2 = 0.0f;
+    float u0 = 0.0f, v0 = 0.0f;
+    float u1 = 0.0f, v1 = 0.0f;
+    float u2 = 0.0f, v2 = 0.0f;
     float depth = 0.0f;
     uint8_t r = 180;
     uint8_t g = 200;
@@ -41,7 +44,8 @@ inline void build_shaded_triangles(
     float viewport_width,
     float viewport_height,
     const ShadeOptions& opts,
-    std::vector<ShadedTriangle>& out
+    std::vector<ShadedTriangle>& out,
+    const std::vector<core::Vec2>* uvs = nullptr
 ) {
     out.clear();
     if (positions.empty() || indices.size() < 3) {
@@ -86,6 +90,11 @@ inline void build_shaded_triangles(
         tri.x0 = p0.x; tri.y0 = p0.y;
         tri.x1 = p1.x; tri.y1 = p1.y;
         tri.x2 = p2.x; tri.y2 = p2.y;
+        if (uvs && uvs->size() == positions.size()) {
+            tri.u0 = (*uvs)[indices[i + 0]].x; tri.v0 = (*uvs)[indices[i + 0]].z;
+            tri.u1 = (*uvs)[indices[i + 1]].x; tri.v1 = (*uvs)[indices[i + 1]].z;
+            tri.u2 = (*uvs)[indices[i + 2]].x; tri.v2 = (*uvs)[indices[i + 2]].z;
+        }
         tri.depth = (p0.depth + p1.depth + p2.depth) * (1.0f / 3.0f);
         tri.r = static_cast<uint8_t>(std::clamp(opts.base_color.x * lit * 255.0f, 0.0f, 255.0f));
         tri.g = static_cast<uint8_t>(std::clamp(opts.base_color.y * lit * 255.0f, 0.0f, 255.0f));

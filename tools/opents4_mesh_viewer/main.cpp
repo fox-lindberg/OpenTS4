@@ -8,19 +8,25 @@
 //   Scroll       : zoom in/out
 //   Left / Right : previous / next real Maxis 3D object
 //   W            : toggle wireframe overlay
+//   T            : toggle MATD/DST diffuse texture
 //   S            : toggle auto-orbit spin
+//   --client-dir : Data/Client folder to resolve DST textures across ClientFullBuild*.package
 //   --summary    : headless verify decoding sample real MODLs and exit
 //   Esc / Q      : quit
 
 #include "assets/dbpf.hpp"
+#include "assets/dds.hpp"
+#include "assets/matd.hpp"
 #include "assets/mesh_rcol.hpp"
 #include "assets/rcol.hpp"
+#include "assets/resourceman.hpp"
 #include "render/camera.hpp"
 #include "render/shaded_mesh.hpp"
 
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -46,6 +52,7 @@ void draw_edge(
 
 int main(int argc, char** argv) {
     std::string pkg_path;
+    std::string client_dir;
     bool summary_only = false;
     int dump_count = 0;
 
@@ -53,6 +60,8 @@ int main(int argc, char** argv) {
         const std::string arg = argv[i];
         if (arg == "--pkg" && i + 1 < argc) {
             pkg_path = argv[++i];
+        } else if (arg == "--client-dir" && i + 1 < argc) {
+            client_dir = argv[++i];
         } else if (arg == "--summary") {
             summary_only = true;
         } else if (arg == "--dump" && i + 1 < argc) {
@@ -109,6 +118,21 @@ int main(int argc, char** argv) {
                 std::cout << "  ext T=0x" << std::hex << er.type << " I=0x" << er.instance
                           << " G=0x" << er.group << std::dec << '\n';
             }
+            // Dump first MATD chunk with length >= 200 to inspect MTNF parameter layout.
+            for (const auto& ch : rcol.chunks()) {
+                if (ch.tag_string() == "MATD" && ch.length >= 200) {
+                    const size_t n = std::min<size_t>(ch.length, 160);
+                    std::cout << "  MATD hex (" << n << "/" << ch.length << "): ";
+                    for (size_t b = 0; b < n; ++b) {
+                        const uint8_t v = raw[ch.position + b];
+                        constexpr char hx[] = "0123456789abcdef";
+                        std::cout << hx[v >> 4] << hx[v & 15];
+                        if ((b + 1) % 4 == 0) std::cout << ' ';
+                    }
+                    std::cout << '\n';
+                    break;
+                }
+            }
         }
         return 0;
     }
@@ -133,6 +157,30 @@ int main(int argc, char** argv) {
             std::cout << "  Sample mesh: " << m.positions.size() << " verts, "
                       << (m.indices.size() / 3) << " tris, radius=" << m.radius << '\n';
         }
+        // Also report MATD/DiffuseMap stats across the sampled MODLs.
+        size_t matd_ok = 0, diffuse_inline = 0, diffuse_color = 0;
+        for (const auto& [e, _] : decoded) {
+            std::vector<uint8_t> raw;
+            std::string re;
+            opents4::assets::RcolFile rcol;
+            if (!pkg.read_entry(*e, raw, re) || !rcol.parse(raw, re)) continue;
+            for (const auto& ch : rcol.chunks()) {
+                if (ch.tag_string() != "MATD" || ch.length < 44) continue;
+                opents4::assets::DecodedMatd md;
+                std::string me;
+                if (opents4::assets::decode_matd_chunk(
+                        std::span<const uint8_t>(raw).subspan(ch.position, ch.length),
+                        rcol.external_refs(), md, me)) {
+                    ++matd_ok;
+                    if (md.has_diffuse_map) ++diffuse_inline;
+                    if (md.has_diffuse_color) ++diffuse_color;
+                    break;
+                }
+            }
+        }
+        std::cout << "  MATD parsed: " << matd_ok << "/" << decoded.size()
+                  << " | with DiffuseMap: " << diffuse_inline
+                  << " | with DiffuseColor: " << diffuse_color << '\n';
         return decoded.empty() ? 3 : 0;
     }
 
@@ -150,27 +198,100 @@ int main(int argc, char** argv) {
         return 4;
     }
 
+    // Optional ResourceManager over Data/Client/ClientFullBuild*.package for real DST textures.
+    opents4::assets::ResourceManager resman;
+    bool has_client_resman = false;
+    if (!client_dir.empty()) {
+        size_t mounted = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(client_dir)) {
+            if (!entry.is_regular_file()) continue;
+            const std::string fn = entry.path().filename().string();
+            if (fn.rfind("ClientFullBuild", 0) == 0 && entry.path().extension() == ".package") {
+                std::string me;
+                if (resman.mount_package(entry.path(), 0, me)) {
+                    ++mounted;
+                }
+            }
+        }
+        has_client_resman = (mounted > 0);
+        std::cout << "Mounted " << mounted << " ClientFullBuild packages ("
+                  << resman.unique_resource_count() << " unique resources)\n";
+    }
+
     size_t idx = 0;
     opents4::render::OrbitCamera cam;
+    SDL_Texture* active_tex = nullptr;
+    opents4::render::ShadeOptions shade_opts;
+    std::string active_mat_info = "untextured";
+
     auto frame_current = [&]() {
         const auto& m = decoded[idx].second;
         cam.target = m.center;
         cam.distance = m.radius * 3.2f;
+
+        if (active_tex) {
+            SDL_DestroyTexture(active_tex);
+            active_tex = nullptr;
+        }
+        shade_opts.base_color = {0.72f, 0.82f, 0.92f};
+        active_mat_info = "default";
+
+        std::vector<uint8_t> raw;
+        std::string re;
+        opents4::assets::RcolFile rcol;
+        if (pkg.read_entry(*decoded[idx].first, raw, re) && rcol.parse(raw, re)) {
+            for (const auto& ch : rcol.chunks()) {
+                if (ch.tag_string() != "MATD" || ch.length < 44) continue;
+                opents4::assets::DecodedMatd md;
+                std::string me;
+                if (!opents4::assets::decode_matd_chunk(
+                        std::span<const uint8_t>(raw).subspan(ch.position, ch.length),
+                        rcol.external_refs(), md, me)) {
+                    continue;
+                }
+                if (md.has_diffuse_color) {
+                    shade_opts.base_color = md.diffuse_color;
+                    active_mat_info = "tint";
+                }
+                if (md.has_diffuse_map && has_client_resman) {
+                    std::vector<uint8_t> tex_raw;
+                    std::string te;
+                    if (resman.read(md.diffuse_key, tex_raw, te)) {
+                        opents4::assets::DdsHeader dh;
+                        std::vector<uint8_t> rgba;
+                        if (opents4::assets::decode_dds_rgba(tex_raw, dh, rgba, te)) {
+                            active_tex = SDL_CreateTexture(
+                                renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC,
+                                static_cast<int>(dh.width), static_cast<int>(dh.height));
+                            if (active_tex) {
+                                SDL_UpdateTexture(active_tex, nullptr, rgba.data(), static_cast<int>(dh.width * 4));
+                                SDL_SetTextureBlendMode(active_tex, SDL_BLENDMODE_BLEND);
+                                shade_opts.base_color = {1.0f, 1.0f, 1.0f};
+                                active_mat_info = dh.fourcc + " " + std::to_string(dh.width) + "x" + std::to_string(dh.height);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         std::cout << "[" << (idx + 1) << "/" << decoded.size() << "] inst=0x"
                   << std::hex << decoded[idx].first->key.instance << std::dec
                   << " stride=" << m.stride
                   << " verts=" << m.positions.size()
-                  << " tris=" << (m.indices.size() / 3) << '\n';
+                  << " tris=" << (m.indices.size() / 3)
+                  << " mat=" << active_mat_info << '\n';
     };
     frame_current();
 
     bool running = true;
     bool dragging = false;
     bool show_wire = false;
+    bool use_textures = true;
     bool auto_spin = true;
     std::vector<opents4::render::ShadedTriangle> tris;
     std::vector<SDL_Vertex> verts;
-    opents4::render::ShadeOptions shade_opts;
 
     while (running) {
         SDL_Event ev;
@@ -182,6 +303,7 @@ int main(int argc, char** argv) {
                 else if (ev.key.key == SDLK_RIGHT) { idx = (idx + 1) % decoded.size(); frame_current(); }
                 else if (ev.key.key == SDLK_LEFT) { idx = (idx == 0) ? decoded.size() - 1 : idx - 1; frame_current(); }
                 else if (ev.key.key == SDLK_W) { show_wire = !show_wire; }
+                else if (ev.key.key == SDLK_T) { use_textures = !use_textures; }
                 else if (ev.key.key == SDLK_S) { auto_spin = !auto_spin; }
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) {
                 dragging = true;
@@ -206,9 +328,11 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 18, 22, 30, 255);
         SDL_RenderClear(renderer);
 
-        // Draw depth-sorted flat-shaded 3D triangles via SDL_RenderGeometry.
+        // Draw depth-sorted flat-shaded (and optionally DST-textured) 3D triangles.
         const auto& mesh = decoded[idx].second;
-        opents4::render::build_shaded_triangles(mesh.positions, mesh.indices, cam, fw, fh, shade_opts, tris);
+        SDL_Texture* tex = (use_textures && active_tex) ? active_tex : nullptr;
+        opents4::render::build_shaded_triangles(
+            mesh.positions, mesh.indices, cam, fw, fh, shade_opts, tris, &mesh.uvs);
         verts.clear();
         verts.reserve(tris.size() * 3);
         for (const auto& t : tris) {
@@ -218,12 +342,12 @@ int main(int argc, char** argv) {
                 static_cast<float>(t.b) / 255.0f,
                 1.0f,
             };
-            verts.push_back(SDL_Vertex{{t.x0, t.y0}, col, {0.0f, 0.0f}});
-            verts.push_back(SDL_Vertex{{t.x1, t.y1}, col, {0.0f, 0.0f}});
-            verts.push_back(SDL_Vertex{{t.x2, t.y2}, col, {0.0f, 0.0f}});
+            verts.push_back(SDL_Vertex{{t.x0, t.y0}, col, {t.u0, t.v0}});
+            verts.push_back(SDL_Vertex{{t.x1, t.y1}, col, {t.u1, t.v1}});
+            verts.push_back(SDL_Vertex{{t.x2, t.y2}, col, {t.u2, t.v2}});
         }
         if (!verts.empty()) {
-            SDL_RenderGeometry(renderer, nullptr, verts.data(), static_cast<int>(verts.size()), nullptr, 0);
+            SDL_RenderGeometry(renderer, tex, verts.data(), static_cast<int>(verts.size()), nullptr, 0);
         }
 
         if (show_wire) {
@@ -242,6 +366,9 @@ int main(int argc, char** argv) {
         SDL_Delay(16);
     }
 
+    if (active_tex) {
+        SDL_DestroyTexture(active_tex);
+    }
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
