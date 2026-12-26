@@ -32,6 +32,10 @@ struct LiveObjectInfo {
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
+    float qx = 0.0f;
+    float qy = 0.0f;
+    float qz = 0.0f;
+    float qw = 1.0f;
     int level = 0;
     float scale = 1.0f;
 };
@@ -112,6 +116,12 @@ inline bool apply_snapshot_line(const std::string& raw_line, LiveSnapshot& pendi
         obj.z = std::strtof(cols[5].c_str(), nullptr);
         obj.level = static_cast<int>(std::strtol(cols[6].c_str(), nullptr, 10));
         obj.scale = std::strtof(cols[7].c_str(), nullptr);
+        if (cols.size() >= 12) {
+            obj.qx = std::strtof(cols[8].c_str(), nullptr);
+            obj.qy = std::strtof(cols[9].c_str(), nullptr);
+            obj.qz = std::strtof(cols[10].c_str(), nullptr);
+            obj.qw = std::strtof(cols[11].c_str(), nullptr);
+        }
         pending.lot_objects.push_back(obj);
     }
     return false;

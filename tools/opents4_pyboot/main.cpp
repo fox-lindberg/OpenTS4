@@ -768,19 +768,53 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Decode real placed furniture from ZoneObjectData (0x00000006) in C++ via ProtoReader.
+    // Decode real placed furniture from ZoneObjectData (0x00000006) in C++ via ProtoReader,
+    // matching the exact active household home_zone ID (with largest-lot fallback).
     std::string lot_objs_py = "_o4_lot_objs = []\n_o4_lot_cx, _o4_lot_cz = 6.0, 6.0\n";
     if (!save_path.empty()) {
         opents4::assets::DbpfPackage zpkg;
         std::string zerr;
         if (zpkg.open(save_path, zerr)) {
-            const opents4::assets::DbpfEntry* best_entry = nullptr;
-            for (const auto& e : zpkg.entries()) {
-                if (e.key.type != 0x00000006u) continue;
-                if (!best_entry || e.mem_size > best_entry->mem_size) {
-                    best_entry = &e;
+            uint64_t target_zone_id = 0;
+            // Read active household's home_zone from SaveGameData already parsed in C++.
+            if (!save_pb_bytes.empty()) {
+                opents4::protocol::ProtoReader pr(save_pb_bytes);
+                opents4::protocol::ProtoField pf;
+                std::string perr;
+                uint64_t active_hh_id = 0;
+                while (pr.read_next(pf, perr)) {
+                    if (pf.field_number == 2) {
+                        opents4::protocol::ProtoReader sr(pf.bytes);
+                        opents4::protocol::ProtoField sf;
+                        while (sr.read_next(sf, perr)) {
+                            if (sf.field_number == 11) active_hh_id = sf.varint_value;
+                        }
+                    } else if (pf.field_number == 5 && active_hh_id != 0 && target_zone_id == 0) {
+                        opents4::protocol::ProtoReader hr(pf.bytes);
+                        opents4::protocol::ProtoField hf;
+                        uint64_t hid = 0, hz = 0;
+                        while (hr.read_next(hf, perr)) {
+                            if (hf.field_number == 2) hid = hf.fixed64_value ? hf.fixed64_value : hf.varint_value;
+                            else if (hf.field_number == 4) hz = hf.fixed64_value ? hf.fixed64_value : hf.varint_value;
+                        }
+                        if (hid == active_hh_id && hz != 0) target_zone_id = hz;
+                    }
                 }
             }
+
+            const opents4::assets::DbpfEntry* exact_entry = nullptr;
+            const opents4::assets::DbpfEntry* largest_entry = nullptr;
+            for (const auto& e : zpkg.entries()) {
+                if (e.key.type != 0x00000006u) continue;
+                if (target_zone_id != 0 && e.key.instance == target_zone_id) {
+                    exact_entry = &e;
+                    break;
+                }
+                if (!largest_entry || e.mem_size > largest_entry->mem_size) {
+                    largest_entry = &e;
+                }
+            }
+            const opents4::assets::DbpfEntry* best_entry = exact_entry ? exact_entry : largest_entry;
             if (best_entry) {
                 std::vector<uint8_t> zraw;
                 if (zpkg.read_entry(*best_entry, zraw, zerr) && !zraw.empty()) {
@@ -805,6 +839,7 @@ int main(int argc, char** argv) {
                             uint64_t oid = 0, oguid = 0;
                             int level = 0;
                             float scale = 1.0f, px = 0.0f, py_pos = 0.0f, pz = 0.0f;
+                            float qx = 0.0f, qy = 0.0f, qz = 0.0f, qw = 1.0f;
                             bool has_pos = false;
                             opents4::protocol::ProtoReader ordr(lf.bytes);
                             opents4::protocol::ProtoField of;
@@ -814,7 +849,7 @@ int main(int argc, char** argv) {
                                 else if (of.field_number == 10) scale = f32(of.fixed32_value);
                                 else if (of.field_number == 30) oguid = of.varint_value;
                                 else if (of.field_number == 5) {
-                                    // ObjectData.position (Transform -> Vector3 translation at field 1, or direct x/y/z).
+                                    // ObjectData.position (Transform: field 1 = Vector3 translation, field 2 = Quaternion orientation).
                                     opents4::protocol::ProtoReader tr(of.bytes);
                                     opents4::protocol::ProtoField tf;
                                     while (tr.read_next(tf, perr)) {
@@ -825,6 +860,15 @@ int main(int argc, char** argv) {
                                                 if (vf.field_number == 1) { px = f32(vf.fixed32_value); has_pos = true; }
                                                 else if (vf.field_number == 2) py_pos = f32(vf.fixed32_value);
                                                 else if (vf.field_number == 3) pz = f32(vf.fixed32_value);
+                                            }
+                                        } else if (tf.field_number == 2 && !tf.bytes.empty()) {
+                                            opents4::protocol::ProtoReader qr(tf.bytes);
+                                            opents4::protocol::ProtoField qf;
+                                            while (qr.read_next(qf, perr)) {
+                                                if (qf.field_number == 1) qx = f32(qf.fixed32_value);
+                                                else if (qf.field_number == 2) qy = f32(qf.fixed32_value);
+                                                else if (qf.field_number == 3) qz = f32(qf.fixed32_value);
+                                                else if (qf.field_number == 4) qw = f32(qf.fixed32_value);
                                             }
                                         } else if (tf.field_number == 1 && tf.wire_type == opents4::protocol::WireType::Fixed32) {
                                             px = f32(tf.fixed32_value); has_pos = true;
@@ -840,7 +884,8 @@ int main(int argc, char** argv) {
                                 if (obj_count > 0) py_list << ',';
                                 py_list << '(' << oid << ',' << oguid << ','
                                         << px << ',' << py_pos << ',' << pz << ','
-                                        << level << ',' << (scale > 0.0f ? scale : 1.0f) << ')';
+                                        << level << ',' << (scale > 0.0f ? scale : 1.0f) << ','
+                                        << qx << ',' << qy << ',' << qz << ',' << qw << ')';
                                 sum_x += px;
                                 sum_z += pz;
                                 ++obj_count;
@@ -859,6 +904,7 @@ int main(int argc, char** argv) {
                     lot_objs_py = py_list.str();
                     std::cout << "[OpenTS4 PyBoot] Decoded ZoneObjectData (0x00000006): inst=0x"
                               << std::hex << best_entry->key.instance << std::dec
+                              << (exact_entry ? " [exact home_zone]" : " [largest fallback]")
                               << " bytes=" << zraw.size()
                               << " objects=" << obj_count << '\n';
                 }
@@ -895,9 +941,9 @@ int main(int argc, char** argv) {
             "                len(_hm) if _hm else 0, len(_sm) if _sm else 0,\n"
             "                getattr(_z, 'world_id', 0) if _z else 0,\n"
             "                getattr(_z, 'lot_id', 0) if _z else 0, 1)]\n"
-            "            for _oid, _oguid, _ox, _oy, _oz, _olv, _osc in _o4_lot_objs[:400]:\n"
-            "                _lines.append('OBJ\\t%d\\t%d\\t%.3f\\t%.3f\\t%.3f\\t%d\\t%.2f' % (\n"
-            "                    _oid, _oguid, _ox, _oy, _oz, _olv, _osc))\n"
+            "            for _oid, _oguid, _ox, _oy, _oz, _olv, _osc, _qx, _qy, _qz, _qw in _o4_lot_objs[:400]:\n"
+            "                _lines.append('OBJ\\t%d\\t%d\\t%.3f\\t%.3f\\t%.3f\\t%d\\t%.2f\\t%.4f\\t%.4f\\t%.4f\\t%.4f' % (\n"
+            "                    _oid, _oguid, _ox, _oy, _oz, _olv, _osc, _qx, _qy, _qz, _qw))\n"
             "            _elapsed = _o4_t.time() - _t0\n"
             "            if _hh is not None:\n"
             "                _sims = list(_hh)\n"

@@ -36,6 +36,7 @@ add_library(opents4_assets STATIC
     src/assets/gfx.cpp
     src/assets/matd.cpp
     src/assets/mesh_rcol.cpp
+    src/assets/objd_index.cpp
     src/assets/rcol.cpp
     src/assets/resource_cfg.cpp
     src/assets/resourceman.cpp
