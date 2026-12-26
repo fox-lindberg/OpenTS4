@@ -87,4 +87,4 @@ ctest --test-dir build --output-on-failure
 - [Blockers.md](Blockers.md) — Running log of resolved and active compatibility blockers.
 
 ## License
-Released under the [MIT License](LICENSE).
+Released under the [GNU General Public License v3.0 (GPLv3)](LICENSE).
