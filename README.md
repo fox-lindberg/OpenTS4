@@ -1,0 +1,90 @@
+# OpenTS4
+
+A clean-room, open-source **C++20** engine and toolchain for *The Sims 4*, built from the ground up against publicly observable file formats and runtime modding interfaces.
+
+> **Clean-Room & Legal Notice:** OpenTS4 contains **no** EA/Maxis source code, binaries, game assets, extracted tuning, or copyrighted data. To use the runtime or asset tools against *The Sims 4*, you must supply your own legally owned copy of the game. *The Sims 4* is a trademark of Electronic Arts Inc.
+
+---
+
+## Features & Current Status
+
+- **Core Foundation (`src/core/`)**
+  - EA FNV-1 hashing (`fnv32`, `fnv64`, `fnv24`, `fnv32_highbit`) and 128-bit `TgiKey` resource identifiers matching `_hashutil`.
+  - Y-up 2D/3D math primitives (`Vec2`, `Vec3`, `Quat`, `Transform`, `Rect2D`).
+  - Thread-safe structured logger (`trace`).
+- **Assets & Package Layer (`src/assets/`)**
+  - **DBPF 2.1** (`.package` & `.save`) reader with constant-field index decoding and O(1) TGI lookup.
+  - Bounds-checked decompression for **Uncompressed (`0x0000`)**, **zlib (`0x5A42`)**, **EA RefPack / QFS (`0xFFFF`)**, and **Deleted (`0xFFE0`)** payloads.
+  - Layered multi-archive **`ResourceManager`** + real **`Resource.cfg`** parser (`Priority` + `PackedFile` glob rules) supporting CC `.package` overrides.
+  - **`STBL` v5** (`0x220557DA`) localization table parser.
+  - **`DDS` / EA `DST`** texture header parser and `RGBA8` pixel decoder (**32-bit BGRA/RGBA**, **`ATI2`/BC5**, **`DXT1`**, **`DXT5`**, **`DST1`**, **`DST5`** with full mip-chain plane unshuffling).
+  - **`RCOL`** container parser + **`MODL`/`MLOD` `VBUF` v257 / `IBUF` v2** 3D mesh decoder (8-byte quantized `i16x4` positions + delta-encoded `int16` indices).
+  - **Scaleform `GFX` / `SWF`** header parser (`0x62ECC59A`).
+- **Protocol & Runtime (`src/protocol/`, `src/runtime/`)**
+  - Thread-safe **`OmegaBus`** (`_omega.send` simulation → client message pipe).
+  - Case-insensitive **`CommandRegistry`** (`_commands`).
+  - Zero-dependency **Protocol Buffers** binary wire-format encoder/decoder (`ProtoReader` / `ProtoWriter`).
+  - Headless **`EngineHost`** (`opents4_cli`) and optional embedded **Python 3.7** host (`opents4_pyboot`) implementing clean-room native shims for all 33 observed EA/Sims 4 modules.
+- **World, Simulation & Rendering (`src/world/`, `src/sim/`, `src/render/`)**
+  - `Lot` bounds, bilinear `TerrainGrid`, `SpatialIndex` (footprint collision, ray-marched line-of-sight), 8-directional A* pathfinder with corner-cutting prevention, and `Zone`.
+  - `ServerClock` (pause / 1x / 2x / 4x) and `Distributor` streaming entity transforms over `OmegaBus`.
+  - Y-up `OrbitCamera` + native **SDL3** viewers.
+
+### Tools Included
+
+| Binary | Purpose |
+| :--- | :--- |
+| `dbpf_inspect` | Inspect DBPF 2.1 headers, compression stats, type histograms, and verify all entries (`--verify-all`). |
+| `stbl_lookup` | Load and query `STBL` v5 strings from `Strings_*.package`. |
+| `opents4_cli` | Headless runtime mounting base data + optional `Mods/Resource.cfg` with interactive console commands. |
+| `opents4_ui_viewer` | Native **SDL3** viewer decoding real `UI.package` Scaleform `GFX` headers and `DDS`/`DST`/`ATI2` textures. |
+| `opents4_mesh_viewer` | Native **SDL3** 3D wireframe viewer orbiting real `MODL`/`VBUF`/`IBUF` objects from `ClientFullBuild*.package`. |
+| `opents4_viewer` | Interactive **SDL3** lot & A* routing demo driven by `ServerClock` + `Distributor` + `OmegaBus`. |
+| `opents4_pyboot` | Optional embedded Python 3.7 host (`-DOPENTS4_ENABLE_PYTHON37=ON`) loading user-owned TS4 Python archives, mods, and `.save` files. |
+
+---
+
+## Building From Source
+
+### Requirements
+- C++20 compiler (Apple Clang / GCC / MSVC)
+- **CMake 3.20+** and **Ninja**
+- **zlib**
+- **SDL3** *(optional, enables the graphical viewers)*
+- **Python 3.7** *(optional, enables `opents4_pyboot`)*
+
+### Build & Run Tests
+
+```bash
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+### Example Usage
+
+```bash
+# Inspect and verify a DBPF 2.1 package or save file
+./build/dbpf_inspect "/path/to/SimulationPreload.package" --verify-all
+
+# Look up localized strings
+./build/stbl_lookup "/path/to/Strings_ENG_US.package"
+
+# Browse UI / texture assets in SDL3
+./build/opents4_ui_viewer --ui-pkg "/path/to/UI.package"
+
+# Orbit 3D MODL meshes in SDL3
+./build/opents4_mesh_viewer --pkg "/path/to/ClientFullBuild0.package"
+
+# Boot the headless runtime with base data and CC mods
+./build/opents4_cli --app-dir "/path/to/The Sims 4.app/Contents" --user-dir "/path/to/The Sims 4" --mount-mods
+```
+
+---
+
+## Documentation
+- [docs/architecture_graph.md](docs/architecture_graph.md) — Layered architecture diagram and native module map.
+- [Blockers.md](Blockers.md) — Running log of resolved and active compatibility blockers.
+
+## License
+Released under the [MIT License](LICENSE).

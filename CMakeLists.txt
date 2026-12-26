@@ -1,0 +1,190 @@
+# OpenTS4 root CMake configuration (C++20, modular static libraries).
+cmake_minimum_required(VERSION 3.20)
+project(OpenTS4 VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Export compile commands for tooling and IDE navigation.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+find_package(ZLIB REQUIRED)
+
+# Strict warning flags shared across all OpenTS4 targets.
+add_library(opents4_warnings INTERFACE)
+if(MSVC)
+    target_compile_options(opents4_warnings INTERFACE /W4 /permissive-)
+else()
+    target_compile_options(opents4_warnings INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+# Layer 0: Foundation utilities (FNV hashing, TGI keys, math/geometry, logging).
+add_library(opents4_core STATIC
+    src/core/hash.cpp
+    src/core/math.cpp
+    src/core/trace.cpp
+)
+target_include_directories(opents4_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(opents4_core PRIVATE opents4_warnings)
+
+# Layer 1: Asset readers (DBPF 2.1, decompression, STBL, RCOL, mesh, DDS, GFX, ResourceManager, Resource.cfg).
+add_library(opents4_assets STATIC
+    src/assets/compression.cpp
+    src/assets/dbpf.cpp
+    src/assets/dds.cpp
+    src/assets/gfx.cpp
+    src/assets/mesh_rcol.cpp
+    src/assets/rcol.cpp
+    src/assets/resource_cfg.cpp
+    src/assets/resourceman.cpp
+    src/assets/stbl.cpp
+)
+target_include_directories(opents4_assets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(opents4_assets
+    PUBLIC opents4_core
+    PRIVATE ZLIB::ZLIB opents4_warnings
+)
+
+# Layer 2: Protocol & messaging (_omega bus, _commands registry, protobuf wire codec).
+add_library(opents4_protocol STATIC
+    src/protocol/commands.cpp
+    src/protocol/omega_bus.cpp
+    src/protocol/proto_wire.cpp
+)
+target_include_directories(opents4_protocol PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(opents4_protocol
+    PUBLIC opents4_core
+    PRIVATE opents4_warnings
+)
+
+# Layer 3a: World & spatial subsystems (_zone, _lot, _terrain, _footprints, _pathing).
+add_library(opents4_world STATIC
+    src/world/lot.cpp
+    src/world/spatial.cpp
+    src/world/zone.cpp
+)
+target_include_directories(opents4_world PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(opents4_world
+    PUBLIC opents4_core
+    PRIVATE opents4_warnings
+)
+
+# Layer 3b: Headless runtime host and optional embedded Python 3.7 shim bridge.
+option(OPENTS4_ENABLE_PYTHON37 "Link embedded Python 3.7 for .ts4script shims" OFF)
+
+add_library(opents4_runtime STATIC
+    src/runtime/engine_host.cpp
+    src/runtime/py_shim_host.cpp
+    src/runtime/py_shims/py_mod_core.cpp
+    src/runtime/py_shims/py_mod_resourceman.cpp
+    src/runtime/py_shims/py_mod_animation.cpp
+    src/runtime/py_shims/py_mod_common_types.cpp
+    src/runtime/py_shims/py_mod_math_geo.cpp
+    src/runtime/py_shims/py_mod_runtime_util.cpp
+    src/runtime/py_shims/py_mod_sim_stubs.cpp
+    src/runtime/py_shims/py_mod_world_native.cpp
+)
+target_include_directories(opents4_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(opents4_runtime
+    PUBLIC opents4_protocol opents4_assets opents4_core
+    PRIVATE opents4_warnings
+)
+if(OPENTS4_ENABLE_PYTHON37)
+    set(OPENTS4_PYTHON37_INCLUDE_DIR "" CACHE PATH "Python 3.7 include directory")
+    set(OPENTS4_PYTHON37_LIBRARY "" CACHE FILEPATH "Python 3.7 library or framework binary")
+    if(OPENTS4_PYTHON37_INCLUDE_DIR AND OPENTS4_PYTHON37_LIBRARY)
+        set(OPENTS4_PY_INC "${OPENTS4_PYTHON37_INCLUDE_DIR}")
+        set(OPENTS4_PY_LIB "${OPENTS4_PYTHON37_LIBRARY}")
+    else()
+        find_package(Python3 3.7 REQUIRED COMPONENTS Development)
+        set(OPENTS4_PY_INC "${Python3_INCLUDE_DIRS}")
+        set(OPENTS4_PY_LIB "${Python3_LIBRARIES}")
+    endif()
+    target_compile_definitions(opents4_runtime PRIVATE OPENTS4_ENABLE_PYTHON37)
+    target_include_directories(opents4_runtime PRIVATE ${OPENTS4_PY_INC})
+    target_link_libraries(opents4_runtime PRIVATE ${OPENTS4_PY_LIB})
+
+    # Clean-room Python 3.7 boot harness loading user-owned TS4 archives at runtime.
+    add_executable(opents4_pyboot
+        tools/opents4_pyboot/main.cpp
+    )
+    target_link_libraries(opents4_pyboot PRIVATE opents4_runtime opents4_warnings)
+endif()
+
+# Layer 3c: Simulation clock & Distributor -> OmegaBus sync loop.
+add_library(opents4_sim STATIC
+    src/sim/clock.cpp
+    src/sim/distributor.cpp
+)
+target_include_directories(opents4_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(opents4_sim
+    PUBLIC opents4_world opents4_protocol opents4_core
+    PRIVATE opents4_warnings
+)
+
+# Layer 4: Camera & rendering helpers (SDL3 viewer).
+add_library(opents4_render STATIC
+    src/render/camera.cpp
+)
+target_include_directories(opents4_render PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(opents4_render
+    PUBLIC opents4_core
+    PRIVATE opents4_warnings
+)
+
+find_package(SDL3 QUIET)
+if(SDL3_FOUND)
+    add_executable(opents4_viewer
+        tools/opents4_viewer/main.cpp
+    )
+    target_link_libraries(opents4_viewer PRIVATE opents4_render opents4_sim opents4_world opents4_protocol opents4_core SDL3::SDL3 opents4_warnings)
+
+    add_executable(opents4_ui_viewer
+        tools/opents4_ui_viewer/main.cpp
+    )
+    target_link_libraries(opents4_ui_viewer PRIVATE opents4_assets opents4_core SDL3::SDL3 opents4_warnings)
+
+    add_executable(opents4_mesh_viewer
+        tools/opents4_mesh_viewer/main.cpp
+    )
+    target_link_libraries(opents4_mesh_viewer PRIVATE opents4_assets opents4_render opents4_core SDL3::SDL3 opents4_warnings)
+endif()
+
+# Tool: Headless OpenTS4 runtime console / batch runner.
+add_executable(opents4_cli
+    tools/opents4_cli/main.cpp
+)
+target_link_libraries(opents4_cli PRIVATE opents4_runtime opents4_warnings)
+
+# Tool: Read-only DBPF .package inspector CLI.
+add_executable(dbpf_inspect
+    tools/dbpf_inspect/main.cpp
+)
+target_link_libraries(dbpf_inspect PRIVATE opents4_assets opents4_core opents4_warnings)
+
+# Tool: Read-only STBL v5 localization lookup CLI.
+add_executable(stbl_lookup
+    tools/stbl_lookup/main.cpp
+)
+target_link_libraries(stbl_lookup PRIVATE opents4_assets opents4_core opents4_warnings)
+
+# Automated unit test runner (zero external test framework downloads needed).
+enable_testing()
+add_executable(opents4_tests
+    tests/test_main.cpp
+    tests/test_hash.cpp
+    tests/test_dbpf.cpp
+    tests/test_stbl.cpp
+    tests/test_resourceman.cpp
+    tests/test_m3.cpp
+    tests/test_m4.cpp
+    tests/test_m5.cpp
+    tests/test_m6.cpp
+    tests/test_m7.cpp
+    tests/test_m8.cpp
+    tests/test_m9.cpp
+)
+target_include_directories(opents4_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(opents4_tests PRIVATE opents4_render opents4_sim opents4_runtime opents4_world opents4_protocol opents4_assets opents4_core ZLIB::ZLIB opents4_warnings)
+add_test(NAME opents4_tests COMMAND opents4_tests)

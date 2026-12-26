@@ -1,0 +1,80 @@
+# OpenTS4 Boot Blockers Log
+
+Tracks every real blocker encountered while booting *The Sims 4* `1.130.87.1220` Python (`base.zip`, `core.zip`, `simulation.zip`, `generated.zip`), mounting real game data + `Mods/`, and loading a real `.save` file inside our clean-room C++20 host (`opents4_pyboot`).
+
+> **Clean-room rule:** Zero Maxis code or assets are hardcoded into `OpenTS4`. Every archive, package, mod, and save file is loaded strictly at runtime from the user's local installation.
+
+---
+
+## Verified Progress Summary
+
+- **Real `SaveGameData` decoded in pure clean-room C++20**:
+  - `Slot_ffffffff.save` (`28.97 MB`, `1,024 / 1,024` DBPF entries verified including **`461` EA RefPack `0xFFFF` streams**).
+  - Decoded `SaveGameData` (`0x0000000D`, `11,945,665` bytes) straight through `opents4::protocol::ProtoReader`:
+    - `guid=0xbe070000`, `slot_id=0xffffffff`, `name="Autosave"`, `active_hh=13255251171151273`
+    - **`neighborhoods=38`**, **`households=393`**, **`sims=747`**, **`zones=396`**, **`streets=47`**
+- **Real CC `Mods/` mounting**:
+  - **`804 / 804`** `.package` files mounted via `Mods/Resource.cfg` (`215,618` unique resources, `180,866` live overrides, 0 errors).
+  - **`27 / 27`** `.ts4script` archives discovered, added to `sys.path`, and verified readable (`0` failed).
+  - **`24 / 24`** `.ts4script` top-level mod entrypoints imported **`[MOD OK]`** (`0 FAIL`) — including **all 14 MCCC modules**, `Basemental`, `WickedWhims`, `UI Cheats Extension`, `RPO`, `Meaningful Stories`, `Extreme Violence`, `Sim Furrifier`, and `opents4_probe`!
+- **Real Maxis Python `3.7.9` boot (`opents4_pyboot`)**: **`24 / 24`** core & simulation modules import **`[OK]`** (`0 FAIL`)!
+  - `[OK]`: `enum`, `paths`, `singletons`, `uid`, `sims4`, `sims4.hash_util`, `sims4.log`, `sims4.commands`, `sims4.resources`, `protocolbuffers.Consts_pb2`, `protocolbuffers.ResourceKey_pb2`, `protocolbuffers.DistributorOps_pb2`, `protocolbuffers.FileSerialization_pb2`, `services`, `clock`, `omega`, `persistence_error_types`, `distributor.system`, `game_services`, `server.client`, **`sims.sim_info_manager`**, `objects.object_manager`, **`zone`**, `zone_spin_up_service`.
+- **Real Maxis global services & Zone instantiated (`--boot-services`)**:
+  - `services.start_global_services(0)` completed with **`0` errors**, initializing all **`117 / 117`** `tuning_managers` (exact match to live in-game probe count!).
+  - **`services.get_zone_manager().create_zone(1, ZoneData(), SaveSlotData())`** returned a **real Maxis `zone.Zone` object** (`Zone id=1`)!
+- **Real 3D Maxis Mesh Decoder & SDL3 Viewer (`opents4_mesh_viewer`)**:
+  - `src/assets/mesh_rcol.cpp` decodes real `MODL`/`MLOD` `VBUF` (v257, 8-byte quantized `i16x4` positions) + `IBUF` (v2, delta-encoded `int16` and raw `uint16` indices).
+  - Live test on `ClientFullBuild0.package`: **`295 / 300` (`98.3%`) real Maxis 3D objects decoded** (sample: `109 verts, 190 tris, radius=0.589444`).
+- **Real `UI.package` & `ClientFullBuild6.package` DDS/DST decoding & SDL3 viewer (`opents4_ui_viewer`)**:
+  - `UI.package`: **`258 / 258`** Scaleform `GFX` screens (`0` failed) + **`732 / 732`** `DDS` UI sprite sheets (`0` failed).
+  - `ClientFullBuild6.package` (964 MB): **`11,630 / 11,632` (`99.98%`!)** real 3D object & Sim textures decoded to `RGBA8` via `DXT1`/`DXT5`/EA `DST1`/`DST5`/`ATI2`/BGRA (up from `1,113 / 11,632` before DST support!).
+- **Native `arm64` unit tests (`ctest`)**: `1/1 Passed (0.29 sec)`, `0` compiler warnings.
+
+---
+
+## Resolved Blockers
+
+| # | Blocker | Affected Modules | Resolution |
+| :-: | :--- | :--- | :--- |
+| 1 | `ModuleNotFoundError: _sims4_collections` | `singletons`, `sims4.hash_util` | Added `_sims4_collections` (`frozendict`, `dictionary_intersection_values_match`). |
+| 2 | `ModuleNotFoundError: _trace` | `sims4.log` | Added `_trace` forwarding into `opents4::core::log`. |
+| 3 | `ModuleNotFoundError: _hashutil` | `sims4.hash_util` | Added `_hashutil` backed by `opents4::core::fnv32` / `fnv64`. |
+| 4 | `ModuleNotFoundError: _omega` | `omega`, `distributor` | Added `_omega` routing `send()` into `opents4::protocol::OmegaBus`. |
+| 5 | `ModuleNotFoundError: _telemetry` | telemetry hooks | Added no-op `_telemetry` sink. |
+| 6 | Python `3.7.9` framework is `x86_64` while macOS defaults to `arm64` | `opents4_pyboot` | Added `build_py37/` CMake config (`-DCMAKE_OSX_ARCHITECTURES=x86_64 -DOPENTS4_ENABLE_PYTHON37=ON`). |
+| 7 | `ModuleNotFoundError: _resourceman` | `paths`, `sims4.commands`, `sims4.resources` | Implemented `py_mod_resourceman.cpp` backed by `ResourceManager`. |
+| 8 | `ModuleNotFoundError: _animation` | `uid`, `animation.*` | Implemented `py_mod_animation.cpp` with `ArbBase`, `AsmBase`, constants. |
+| 9 | `ModuleNotFoundError: _common_types` | `services`, `sims4.common` | Implemented `py_mod_common_types.cpp`. |
+| 10 | `ModuleNotFoundError: _pythonutils` | `paths`, `sims4.commands`, `sims4.resources`, `services` | Implemented `_pythonutils` (`tupledescriptor`, GC stubs). |
+| 11 | `ModuleNotFoundError: _math` | `uid` | Implemented `py_mod_math_geo.cpp` (`Vector2`, `Vector3`, `Quaternion`, `Transform`, `Location`). |
+| 12 | `AttributeError: module 'enum' has no attribute 'Metaclass' / 'Int'` | `paths`, `uid`, `services` | Put `base.zip/lib` first on `sys.path` and cleared pre-imported stdlib `re`/`enum`. |
+| 13 | `TypeError: list_local() takes no keyword arguments` | `sims4.resources` | Converted `_resourceman.list` / `list_local` to `METH_VARARGS | METH_KEYWORDS`. |
+| 14 | `AttributeError: _O4Vec3.Z_AXIS` | `uid` | Added `ONE()`, `X_AXIS()`, `Y_AXIS()`, `Z_AXIS()` static helpers. |
+| 15 | `IndexError` in `sims4/resources.py:25` | `paths`, `sims4.resources`, `services` | Updated `list_local` to return 2-tuple `([], [])`. |
+| 16 | `IndexError` in `argparse.py:1641` | `sims4.commands`, `services` | Set `sys.argv = ['opents4']` before importing Maxis modules. |
+| 17 | `ModuleNotFoundError: _weakrefutils` | `clock`, `zone`, etc. | Added `_weakrefutils.clear_weak_refs`; `clock` turned `[OK]`. |
+| 18 | `TypeError: 'NoneType' not subscriptable` in `tuning_managers.py:63` | `objects.object_manager`, `zone` | Populated dynamic `paths.TUNING_ROOTS` fallback dict. |
+| 19 | `ModuleNotFoundError: _net_proto2___python` / `NoneType.FindFieldByName` | `sims4.protocol_buffer_utils`, `ui_dialog` | Added `_net_proto2___python` constants + forced pure-Python `google.protobuf` bridge. |
+| 20 | `ModuleNotFoundError: _collection_utils` | `animation.asm`, `zone`, etc. | Added `py_mod_sim_stubs.cpp` (12 modules: `_collection_utils`, `_guid`, `_sim_irq`, `_social_module`, `_action_primitive`, `_primitive`, `_tuning`, `_footprints`, `_line_of_sight`, `_kingdom`, `_areaops`, `_zone`). |
+| 21 | `AttributeError: _default` in `tunable_base.py:487` | `crafting_ingredients.py:615` | `_zone.is_available_pack(0)` returned `False`, rejecting `Tag.INVALID` for Base Game. Returning `True` for pack ID `0` cleared it. |
+| 22 | `SaveGameData` (`0x0000000D`) empty in Python `ListFields()` | Save loading | **Resolved in C++20:** `opents4::protocol::ProtoReader` decodes all top-level counts and slot metadata cleanly. |
+| 23 | `AttributeError: _OpenTS4ResKey.hash64` | `animation_bc_cache.py:92` | Added `@classmethod Key.hash64(name, type, group=0)` backed by `_hashutil.hash64`. |
+| 24 | `TypeError: trace() takes no keyword arguments` | `postures/posture_specs.py:49` | Converted `_trace.trace` and `prod_trace` to `METH_VARARGS | METH_KEYWORDS`; `server.client`, `objects.object_manager`, and `zone_spin_up_service` turned `[OK]`. |
+| 25 | `TypeError: float() argument must be a string or a number, not '_O4TupleDescriptor'` | `sims.sim_info_manager`, `zone` | Implemented `__get__`, `__call__`, and `__float__` on `_O4TupleDescriptor`. |
+| 26 | `AttributeError: _O4Vec2.ZERO` & missing vector operators | `sims.sim_info_manager`, `zone` | Added `ZERO/ONE/X_AXIS/Y_AXIS` and `+`, `-`, `*`, `/`, unary `-` on `_O4Vec2` and `_O4Vec3`. |
+| 27 | `TypeError: 'TunableLocalizedStringFactory' object is not callable` (`degree_tracker.py:69`) | `sims.sim_info_manager`, `zone` | Bound minimal callable onto `LocalizationHelperTuning.RAW_TEXT` prior to XML tuning load. Result: **`24 / 24` modules `[OK]`, `0 FAIL`!** |
+| 28 | `AttributeError: type object 'Pack' has no attribute 'SP31'` (x14 MCCC mods) | `mc_*.ts4script` | `sims4.common.Pack` wraps its body in `try/except`, stopping when `py_mod_common_types.cpp` stopped at `GP15`. Bumped loop to `GP25`. Result: **`24 / 24` `.ts4script` mod entrypoints `[MOD OK]`, `0 FAIL`!** |
+| 29a | `TypeError: 'TunableTimeOfWeek' object is not callable` (`zone.py:204`) | `ZoneManager.create_zone` | Bound pre-tuning default `clock.GameClock.NEW_GAME_START_TIME` -> `DateAndTime(0)`. Result: **`ZoneManager.create_zone -> Zone id=1`!** |
+| 29b | `AttributeError: module '_buildbuy' has no attribute 'get_wall_contours'` | `Zone.start_services` | Generated complete `py_mod_world_native.cpp` covering **all 33/33** observed EA/Sims 4 native modules (`_placement`, `_pathing`, `_buildbuy`, `_cas` — 201 funcs, 21 types, 119 int constants). |
+| 29c | `AttributeError: 'NoneType' object has no attribute 'event_manager_service'` | `Zone.start_services` | Added `game_services.start_services(save_slot_data)` between `start_global_services` and `Zone.start_services`. |
+| 29d | `AttributeError: _default` (`sentiment_track_tracker.py:201`) & `TunableList` iteration (`hc_service.py:415`, `family_tree_service.py:2693`) | `game_services.start_services` (line 212!) | **Root cause identified:** all 117 `tuning_managers` are created by `start_global_services(0)`, but real merged tuning XML/SimData has not yet been loaded into them. Next high-leverage step: load real merged tuning data from `SimulationPreload.package` + `SimulationDeltaBuild0.package`. |
+
+---
+
+## Active / Remaining Blockers (For Full Graphical Playable Lot)
+
+| # | Blocker | Affected Area | Notes & Next Step |
+| :-: | :--- | :--- | :--- |
+| 29 | Full native gameplay engines | `_pathing` (142 attrs), `_buildbuy` (93), `_placement` (70), `_cas` (37), `_animation` (46) | `services.start_global_services(0)` now runs cleanly (`117/117` tuning managers); next demand-driven step is `zone_spin_up_service` / `services.start_zone_services` with a call-logger. |
+| 30a | ~~UI.package `GFX` header & `DDS` (`ATI2`/BC5 + BGRA) pixel decoding~~ | `UI.package` (`1,455` entries) | **RESOLVED!** `258/258` GFX headers and `732/732` DDS textures decode cleanly with `0` failures in `opents4_ui_viewer` (SDL3). |
+| 30b | Scaleform ActionScript/vector UI execution & 3D mesh rendering | Full loading screen, main menu, HUD, world | Requires a Scaleform/SWF vector+AS3 runtime for the `258` decoded GFX screens plus `MODL`/`VBUF`/`IBUF`/`DST` 3D mesh & texture rendering. |

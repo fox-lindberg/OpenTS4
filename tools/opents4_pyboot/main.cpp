@@ -1,0 +1,374 @@
+// tools/opents4_pyboot/main.cpp
+//
+// Clean-room embedded Python 3.7 boot harness for OpenTS4.
+// Loads Maxis Python archives, game packages, optional CC Mods (Resource.cfg),
+// and optional user .save files strictly at runtime—zero Maxis code or assets
+// are hardcoded into OpenTS4.
+
+#include "assets/dbpf.hpp"
+#include "protocol/proto_wire.hpp"
+#include "runtime/engine_host.hpp"
+#include "runtime/py_shim_host.hpp"
+
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr uint32_t kSaveGameDataType = 0x0000000Du;
+
+} // namespace
+
+int main(int argc, char** argv) {
+    std::string app_dir;
+    std::string user_dir;
+    std::string save_path;
+    bool mount_mods = false;
+    bool boot_services = false;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--app-dir" && i + 1 < argc) {
+            app_dir = argv[++i];
+        } else if (arg == "--user-dir" && i + 1 < argc) {
+            user_dir = argv[++i];
+        } else if (arg == "--save" && i + 1 < argc) {
+            save_path = argv[++i];
+        } else if (arg == "--mount-mods") {
+            mount_mods = true;
+        } else if (arg == "--boot-services") {
+            boot_services = true;
+        } else if (arg == "--help") {
+            std::cout << "Usage: " << argv[0]
+                      << " --app-dir <The Sims 4.app/Contents>"
+                      << " [--user-dir <TS4UserData>] [--mount-mods] [--boot-services] [--save <Slot_*.save>]\n";
+            return 0;
+        }
+    }
+
+    if (app_dir.empty()) {
+        std::cerr << "Error: --app-dir <The Sims 4.app/Contents> is required.\n";
+        return 1;
+    }
+
+    opents4::runtime::EngineHost host;
+    opents4::runtime::EngineMountOptions mount_opts;
+    mount_opts.app_contents_dir = app_dir;
+    mount_opts.user_data_dir = user_dir;
+    mount_opts.mount_mods = mount_mods;
+    std::string mount_summary;
+    if (host.mount_game_data(mount_opts, mount_summary)) {
+        std::cout << "[OpenTS4 PyBoot] Mounted: " << mount_summary << '\n';
+    }
+
+    // Read raw SaveGameData protobuf (0x0000000D) from the user's .save DBPF if requested.
+    std::vector<uint8_t> save_pb_bytes;
+    if (!save_path.empty()) {
+        opents4::assets::DbpfPackage save_pkg;
+        std::string err;
+        if (!save_pkg.open(save_path, err)) {
+            std::cerr << "[OpenTS4 PyBoot] Failed to open save '" << save_path << "': " << err << '\n';
+            return 2;
+        }
+        bool found = false;
+        for (const auto& entry : save_pkg.entries()) {
+            if (entry.key.type == kSaveGameDataType) {
+                if (!save_pkg.read_entry(entry, save_pb_bytes, err)) {
+                    std::cerr << "[OpenTS4 PyBoot] Failed reading SaveGameData: " << err << '\n';
+                    return 2;
+                }
+                std::cout << "[OpenTS4 PyBoot] Save DBPF opened: " << save_pkg.entries().size()
+                          << " entries, SaveGameData=" << save_pb_bytes.size() << " bytes\n";
+                // Parse real SaveGameData top-level counts using clean-room C++20 ProtoReader.
+                {
+                    opents4::protocol::ProtoReader pr(save_pb_bytes);
+                    opents4::protocol::ProtoField pf;
+                    std::string perr;
+                    uint64_t guid = 0;
+                    size_t n_hoods = 0, n_hh = 0, n_sims = 0, n_zones = 0, n_streets = 0;
+                    std::string slot_name;
+                    uint64_t slot_id = 0, active_hh = 0;
+                    while (pr.read_next(pf, perr)) {
+                        switch (pf.field_number) {
+                            case 1: guid = pf.varint_value; break;
+                            case 2: {
+                                opents4::protocol::ProtoReader sr(pf.bytes);
+                                opents4::protocol::ProtoField sf;
+                                std::string serr;
+                                while (sr.read_next(sf, serr)) {
+                                    if (sf.field_number == 1) slot_id = sf.fixed64_value;
+                                    else if (sf.field_number == 9) {
+                                        slot_name.assign(reinterpret_cast<const char*>(sf.bytes.data()), sf.bytes.size());
+                                    } else if (sf.field_number == 11) active_hh = sf.varint_value;
+                                }
+                                break;
+                            }
+                            case 4: ++n_hoods; break;
+                            case 5: ++n_hh; break;
+                            case 6: ++n_sims; break;
+                            case 7: ++n_zones; break;
+                            case 8: ++n_streets; break;
+                            default: break;
+                        }
+                    }
+                    if (!perr.empty()) {
+                        std::cerr << "[SAVE C++ PARSE ERROR] " << perr << '\n';
+                    } else {
+                        std::cout << "[SAVE C++] guid=0x" << std::hex << guid
+                                  << " slot_id=0x" << slot_id << std::dec
+                                  << " name=\"" << slot_name << "\""
+                                  << " active_hh=" << active_hh
+                                  << " neighborhoods=" << n_hoods
+                                  << " households=" << n_hh
+                                  << " sims=" << n_sims
+                                  << " zones=" << n_zones
+                                  << " streets=" << n_streets << '\n';
+                    }
+                }
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            std::cerr << "[OpenTS4 PyBoot] No SaveGameData (0x0000000D) found in save.\n";
+        }
+    }
+
+    opents4::runtime::PythonShimHost py(host);
+    std::string error;
+    if (!py.initialize(error)) {
+        std::cerr << "Failed to initialize Python 3.7 host: " << error << '\n';
+        return 2;
+    }
+
+    std::string boot_code =
+        "import importlib, os, sys, traceback\n"
+        "os.environ['PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION'] = 'python'\n"
+        "if not hasattr(sys, 'argv') or not sys.argv:\n"
+        "    sys.argv = ['opents4']\n"
+        "app = r'''" + app_dir + "'''\n"
+        "roots = [\n"
+        "    app + '/Data/Simulation/Gameplay/base.zip/lib',\n"
+        "    app + '/Data/Simulation/Gameplay/core.zip',\n"
+        "    app + '/Data/Simulation/Gameplay/simulation.zip',\n"
+        "    app + '/Python/generated.zip',\n"
+        "    app + '/Frameworks/lib-dynload',\n"
+        "]\n"
+        "for p in reversed(roots):\n"
+        "    if p not in sys.path:\n"
+        "        sys.path.insert(0, p)\n"
+        "for mod_name in ('re', 'sre_compile', 'sre_parse', 'sre_constants', 'enum'):\n"
+        "    mod_obj = sys.modules.get(mod_name)\n"
+        "    mod_file = str(getattr(mod_obj, '__file__', ''))\n"
+        "    if mod_obj is not None and 'The Sims 4.app' not in mod_file:\n"
+        "        del sys.modules[mod_name]\n"
+        "print('[OpenTS4 PyBoot] Python', sys.version.splitlines()[0])\n"
+        "# Populate paths.TUNING_ROOTS dynamically so InstanceTuningManagers can\n"
+        "# construct real tuning managers without hardcoding Maxis type tables.\n"
+        "try:\n"
+        "    import paths as _o4_paths\n"
+        "    class _O4TuningRoots(dict):\n"
+        "        def __missing__(self, key):\n"
+        "            return app + '/Data/Simulation/Data'\n"
+        "    _o4_paths.TUNING_ROOTS = _O4TuningRoots()\n"
+        "    _o4_paths.DATA_ROOT = app + '/Data/Simulation/Data'\n"
+        "    _o4_paths.APP_ROOT = app + '/'\n"
+        "except Exception as _e:\n"
+        "    print('[OpenTS4 PyBoot] paths init note:', _e)\n"
+        "# Bridge google.protobuf pure-python containers onto cpp_message so\n"
+        "# sims4.protocol_buffer_utils imports cleanly without the C++ backend.\n"
+        "try:\n"
+        "    import types as _o4_types\n"
+        "    from google.protobuf.internal import api_implementation as _o4_api\n"
+        "    from google.protobuf.internal import containers as _o4_containers\n"
+        "    _o4_api._implementation_type = 'python'\n"
+        "    _o4_cpp = _o4_types.ModuleType('google.protobuf.internal.cpp_message')\n"
+        "    _o4_cpp.RepeatedCompositeContainer = _o4_containers.RepeatedCompositeFieldContainer\n"
+        "    _o4_cpp.RepeatedScalarContainer = _o4_containers.RepeatedScalarFieldContainer\n"
+        "    sys.modules['google.protobuf.internal.cpp_message'] = _o4_cpp\n"
+        "except Exception as _e:\n"
+        "    print('[OpenTS4 PyBoot] protobuf bridge note:', _e)\n"
+        "# Before XML tuning runs, LocalizationHelperTuning.RAW_TEXT is still an\n"
+        "# unbound TunableLocalizedStringFactory descriptor; bind a minimal callable.\n"
+        "try:\n"
+        "    import sims4.localization as _o4_loc\n"
+        "    if hasattr(_o4_loc, 'LocalizationHelperTuning') and not callable(getattr(_o4_loc.LocalizationHelperTuning, 'RAW_TEXT', None)):\n"
+        "        def _o4_raw_text(text='', *a, **k):\n"
+        "            return _o4_loc._create_localized_string(0x0A000000, text)\n"
+        "        _o4_loc.LocalizationHelperTuning.RAW_TEXT = _o4_raw_text\n"
+        "except Exception as _e:\n"
+        "    print('[OpenTS4 PyBoot] loc init note:', _e)\n"
+        "targets = [\n"
+        "    'enum', 'paths', 'singletons', 'uid',\n"
+        "    'sims4', 'sims4.hash_util', 'sims4.log', 'sims4.commands', 'sims4.resources',\n"
+        "    'protocolbuffers.Consts_pb2', 'protocolbuffers.ResourceKey_pb2',\n"
+        "    'protocolbuffers.DistributorOps_pb2', 'protocolbuffers.FileSerialization_pb2',\n"
+        "    'services',\n"
+        "    'clock', 'omega', 'persistence_error_types', 'distributor.system',\n"
+        "    'game_services', 'server.client', 'sims.sim_info_manager',\n"
+        "    'objects.object_manager', 'zone', 'zone_spin_up_service',\n"
+        "]\n"
+        "ok_count = 0\n"
+        "fail_count = 0\n"
+        "for name in targets:\n"
+        "    try:\n"
+        "        mod = importlib.import_module(name)\n"
+        "        ok_count += 1\n"
+        "        print('[OK]   ', name)\n"
+        "    except Exception as exc:\n"
+        "        fail_count += 1\n"
+        "        print('[FAIL] ', name, '->', type(exc).__name__ + ':', exc)\n"
+        "        if name == 'zone':\n"
+        "            traceback.print_exc()\n"
+        "print('[OpenTS4 PyBoot] Summary: %d OK, %d FAIL' % (ok_count, fail_count))\n";
+
+    // Scan and register real .ts4script archives from <user-dir>/Mods when --mount-mods is enabled.
+    if (mount_mods && !user_dir.empty()) {
+        boot_code +=
+            "import os as _o4_os, zipfile as _o4_zf\n"
+            "_mods_root = r'''" + user_dir + "/Mods'''\n"
+            "_ts4scripts = []\n"
+            "for _dp, _dn, _fn in _o4_os.walk(_mods_root):\n"
+            "    for _f in sorted(_fn):\n"
+            "        if _f.lower().endswith('.ts4script'):\n"
+            "            _ts4scripts.append(_o4_os.path.join(_dp, _f))\n"
+            "for _sp in _ts4scripts:\n"
+            "    if _sp not in sys.path:\n"
+            "        sys.path.insert(0, _sp)\n"
+            "print('[MODS] Discovered %d .ts4script archives on sys.path' % len(_ts4scripts))\n"
+            "_mod_ok = 0\n"
+            "_mod_fail = 0\n"
+            "for _sp in _ts4scripts:\n"
+            "    try:\n"
+            "        with _o4_zf.ZipFile(_sp, 'r') as _zf:\n"
+            "            _pyc_count = sum(1 for _m in _zf.namelist() if _m.endswith(('.pyc', '.pyo')))\n"
+            "        _mod_ok += 1\n"
+            "    except Exception as _me:\n"
+            "        _mod_fail += 1\n"
+            "        print('[MODS FAIL]', _sp, type(_me).__name__, _me)\n"
+            "print('[MODS] Verified %d/%d .ts4script ZIP archives readable (%d failed)' % (_mod_ok, len(_ts4scripts), _mod_fail))\n"
+            "# Attempt importing top-level entrypoints of each .ts4script (mirrors sims4.importer.utils).\n"
+            "_imp_ok = 0\n"
+            "_imp_fail = 0\n"
+            "_err_buckets = {}\n"
+            "for _sp in _ts4scripts:\n"
+            "    try:\n"
+            "        with _o4_zf.ZipFile(_sp, 'r') as _zf:\n"
+            "            _names = [n for n in _zf.namelist() if n.endswith(('.pyc', '.pyo')) and '__init__' in n or (n.endswith(('.pyc', '.pyo')) and '/' not in n)]\n"
+            "        if not _names:\n"
+            "            continue\n"
+            "        _entry = sorted(_names, key=lambda x: x.count('/'))[0]\n"
+            "        _fqn = _entry[:-4].replace('/', '.')\n"
+            "        if _fqn.endswith('.__init__'):\n"
+            "            _fqn = _fqn[:-9]\n"
+            "        try:\n"
+            "            importlib.import_module(_fqn)\n"
+            "            _imp_ok += 1\n"
+            "            print('[MOD OK]   ', _o4_os.path.basename(_sp), '->', _fqn)\n"
+            "        except Exception as _ie:\n"
+            "            _imp_fail += 1\n"
+            "            _ek = type(_ie).__name__ + ': ' + str(_ie)\n"
+            "            _err_buckets[_ek] = _err_buckets.get(_ek, 0) + 1\n"
+            "            print('[MOD FAIL] ', _o4_os.path.basename(_sp), '->', _fqn, '->', _ek)\n"
+            "    except Exception:\n"
+            "        pass\n"
+            "print('[MODS] Entrypoint imports: %d OK, %d FAIL' % (_imp_ok, _imp_fail))\n"
+            "for _k, _v in sorted(_err_buckets.items(), key=lambda kv: -kv[1])[:8]:\n"
+            "    print('[MOD BLOCKER x%d] %s' % (_v, _k))\n";
+    }
+
+    // Decode the real SaveGameData protobuf using real Maxis FileSerialization_pb2.
+    if (!save_pb_bytes.empty()) {
+        if (!py.set_bytes_global("_opents4_save_pb", save_pb_bytes, error)) {
+            std::cerr << "[OpenTS4 PyBoot] Failed injecting SaveGameData bytes: " << error << '\n';
+        } else {
+            boot_code +=
+                "try:\n"
+                "    from protocolbuffers import FileSerialization_pb2\n"
+                "    pb = FileSerialization_pb2.SaveGameData()\n"
+                "    rc = pb.ParseFromString(_opents4_save_pb)\n"
+                "    print('[SAVE] raw_len=%d parse_rc=%r byte_size=%d' % (len(_opents4_save_pb), rc, pb.ByteSize()))\n"
+                "    print('[SAVE] parsed_fields:', [(f.name, type(v).__name__) for f, v in pb.ListFields()][:12])\n"
+                "    print('[SAVE] slot_id=0x%x name=%r' % (pb.save_slot.slot_id, pb.save_slot.slot_name))\n"
+                "    print('[SAVE] active_household_id=%d' % (pb.save_slot.active_household_id,))\n"
+                "    print('[SAVE] neighborhoods=%d households=%d sims=%d zones=%d' % (\n"
+                "        len(pb.neighborhoods), len(pb.households), len(pb.sims), len(pb.zones)))\n"
+                "    print('[SAVE] timestamp=%d account_id=%d' % (pb.save_slot.timestamp, pb.account.nucleus_id))\n"
+                "    print('[SAVE] note: probing SaveSlotData / SaveGameData unknown_fields=%d' % len(getattr(pb, '_unknown_fields', ())))\n"
+                "except Exception as exc:\n"
+                "    print('[SAVE ERROR]', type(exc).__name__ + ':', exc)\n";
+        }
+    }
+
+    // Optional: actually boot Maxis global services (services.start_global_services(0)).
+    if (boot_services) {
+        boot_code +=
+            "try:\n"
+            "    import services as _o4_svc\n"
+            "    _o4_svc.start_global_services(0)\n"
+            "    _im_count = len(_o4_svc.tuning_managers)\n"
+            "    print('[SERVICES OK] start_global_services(0) completed! tuning_managers=%d' % _im_count)\n"
+            "    # Bind pre-tuning default clock callable so Zone.__init__ can construct cleanly.\n"
+            "    import clock as _o4_clk, date_and_time as _o4_dt\n"
+            "    if not callable(getattr(_o4_clk.GameClock, 'NEW_GAME_START_TIME', None)):\n"
+            "        _o4_clk.GameClock.NEW_GAME_START_TIME = lambda *a, **k: _o4_dt.DateAndTime(0)\n"
+            "    # Demand-driven probe: start game_services, then create & start a real Maxis Zone!\n"
+            "    from protocolbuffers import FileSerialization_pb2 as _o4_fs\n"
+            "    import game_services as _o4_gs\n"
+            "    _slot_pb = _o4_fs.SaveSlotData()\n"
+            "    import sims4.log as _o4_log\n"
+            "    _orig_err = _o4_log.Logger.error\n"
+            "    def _dbg_err(self, msg, *a, **k): print('[PY ERR]', msg, a, k); return _orig_err(self, msg, *a, **k)\n"
+            "    _o4_log.Logger.error = _dbg_err\n"
+            "    # Pre-tuning guard: unwrap TunableBase defaults referencing untuned descriptors.\n"
+            "    import sims4.tuning.tunable as _o4_tun\n"
+            "    from sims4.tuning.tunable_base import TunableBase as _O4TB\n"
+            "    _orig_tinit = _o4_tun.Tunable.__init__\n"
+            "    def _o4_tinit(self, tunable_type, default=None, *a, **k):\n"
+            "        if isinstance(default, _O4TB):\n"
+            "            default = getattr(default, '_default', None)\n"
+            "            if default is None:\n"
+            "                default = 0.0 if tunable_type is float else (0 if tunable_type is int else None)\n"
+            "        return _orig_tinit(self, tunable_type, default, *a, **k)\n"
+            "    _o4_tun.Tunable.__init__ = _o4_tinit\n"
+            "    if not hasattr(_o4_tun.TunableList, '__iter__'):\n"
+            "        _o4_tun.TunableList.__iter__ = lambda self: iter(())\n"
+            "    if not hasattr(_o4_tun.TunableList, '__len__'):\n"
+            "        _o4_tun.TunableList.__len__ = lambda self: 0\n"
+            "    if not hasattr(_o4_tun.TunableList, '__getitem__'):\n"
+            "        _o4_tun.TunableList.__getitem__ = lambda self, k: None\n"
+            "    if not hasattr(_o4_tun.TunableMapping, '__iter__'):\n"
+            "        _o4_tun.TunableMapping.__iter__ = lambda self: iter(())\n"
+            "    if not hasattr(_o4_tun.TunableMapping, 'items'):\n"
+            "        _o4_tun.TunableMapping.items = lambda self: ()\n"
+            "    if not hasattr(_o4_tun.TunableMapping, 'keys'):\n"
+            "        _o4_tun.TunableMapping.keys = lambda self: ()\n"
+            "    if not hasattr(_o4_tun.TunableMapping, 'values'):\n"
+            "        _o4_tun.TunableMapping.values = lambda self: ()\n"
+            "    if not hasattr(_o4_tun.TunableMapping, '__len__'):\n"
+            "        _o4_tun.TunableMapping.__len__ = lambda self: 0\n"
+            "    _o4_gs.start_services(_slot_pb)\n"
+            "    print('[GAME SERVICES OK] game_services.start_services completed! event_mgr=%r' % getattr(_o4_gs.service_manager, 'event_manager_service', None))\n"
+            "    _zm = _o4_svc.get_zone_manager()\n"
+            "    _z = _zm.create_zone(1, _o4_fs.ZoneData(), _slot_pb)\n"
+            "    print('[ZONE OK] ZoneManager.create_zone ->', type(_z).__name__, 'id=%r' % getattr(_z, 'id', None))\n"
+            "    _z.start_services(_o4_fs.ZoneData(), _slot_pb)\n"
+            "    print('[ZONE OK] Zone.start_services completed! state=%r' % getattr(_z, '_zone_state', None))\n"
+            "    _z.do_zone_spin_up(0, 0)\n"
+            "    print('[ZONE OK] Zone.do_zone_spin_up completed! state=%r' % getattr(_z, '_zone_state', None))\n"
+            "    _z.update(100)\n"
+            "    print('[ZONE OK] Zone.update(100) completed!')\n"
+            "except Exception as _se:\n"
+            "    print('[SERVICES/ZONE FAIL]', type(_se).__name__ + ':', _se)\n"
+            "    traceback.print_exc()\n";
+    }
+
+    if (!py.run_string(boot_code, error)) {
+        std::cerr << "Boot script failed: " << error << '\n';
+        return 3;
+    }
+
+    return 0;
+}

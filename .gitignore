@@ -1,0 +1,19 @@
+# Build outputs
+build/
+build_py37/
+cmake-build-*/
+
+# Live read-only probe dumps from user's local TS4 install (never commit)
+probe_output/
+
+# Packaged script mod output
+tools/ts4_probe/dist/
+
+# macOS / editor files
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+__pycache__/
+*.pyc
