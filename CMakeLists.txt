@@ -138,10 +138,17 @@ target_link_libraries(opents4_render
 
 find_package(SDL3 QUIET)
 if(SDL3_FOUND)
+    # Hardware-accelerated SDL_GPU (Metal) renderer library shared by viewers.
+    add_library(opents4_gpu STATIC
+        src/render/gpu_renderer.cpp
+    )
+    target_include_directories(opents4_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(opents4_gpu PUBLIC opents4_render opents4_core SDL3::SDL3 PRIVATE opents4_warnings)
+
     add_executable(opents4_viewer
         tools/opents4_viewer/main.cpp
     )
-    target_link_libraries(opents4_viewer PRIVATE opents4_render opents4_sim opents4_world opents4_protocol opents4_core SDL3::SDL3 opents4_warnings)
+    target_link_libraries(opents4_viewer PRIVATE opents4_gpu opents4_assets opents4_render opents4_sim opents4_world opents4_protocol opents4_core SDL3::SDL3 opents4_warnings)
 
     add_executable(opents4_ui_viewer
         tools/opents4_ui_viewer/main.cpp
@@ -151,7 +158,7 @@ if(SDL3_FOUND)
     add_executable(opents4_mesh_viewer
         tools/opents4_mesh_viewer/main.cpp
     )
-    target_link_libraries(opents4_mesh_viewer PRIVATE opents4_assets opents4_render opents4_core SDL3::SDL3 opents4_warnings)
+    target_link_libraries(opents4_mesh_viewer PRIVATE opents4_gpu opents4_assets opents4_render opents4_core SDL3::SDL3 opents4_warnings)
 endif()
 
 # Tool: Headless OpenTS4 runtime console / batch runner.
