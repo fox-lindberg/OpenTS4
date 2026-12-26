@@ -21,11 +21,6 @@ inline uint32_t read_u32_le(const uint8_t* ptr) noexcept {
          | (static_cast<uint32_t>(ptr[3]) << 24);
 }
 
-inline uint64_t read_u64_le(const uint8_t* ptr) noexcept {
-    return static_cast<uint64_t>(read_u32_le(ptr))
-         | (static_cast<uint64_t>(read_u32_le(ptr + 4)) << 32);
-}
-
 } // namespace
 
 bool parse_objd_summary(
@@ -63,16 +58,25 @@ bool parse_objd_summary(
             if (static_cast<size_t>(off) + 4 + slen <= objd_data.size()) {
                 out.name.assign(reinterpret_cast<const char*>(objd_data.data() + off + 4), slen);
             }
-        } else if (key == kObjdKeyModel && static_cast<size_t>(off) + 20 <= objd_data.size()) {
+        } else if ((key == kObjdKeyModel || key == kObjdKeyModelMesh) &&
+                   static_cast<size_t>(off) + 20 <= objd_data.size()) {
             const uint32_t u32_count = read_u32_le(objd_data.data() + off);
             if (u32_count >= 4) {
                 const uint8_t* kp = objd_data.data() + off + 4;
-                const uint64_t inst = read_u64_le(kp + 0);
+                // Binary TS4 OBJD PropertyStream stores ResourceKey as (u32 inst_hi, u32 inst_lo, u32 type, u32 group).
+                const uint32_t inst_hi = read_u32_le(kp + 0);
+                const uint32_t inst_lo = read_u32_le(kp + 4);
+                const uint64_t inst = (static_cast<uint64_t>(inst_hi) << 32) | inst_lo;
                 const uint32_t type = read_u32_le(kp + 8);
                 const uint32_t group = read_u32_le(kp + 12);
                 if (inst != 0 && type != 0) {
-                    out.model_key = {type, group, inst};
-                    out.has_model_key = true;
+                    if (key == kObjdKeyModel) {
+                        out.model_key = {type, group, inst};
+                        out.has_model_key = true;
+                    } else {
+                        out.mesh_key = {type, group, inst};
+                        out.has_mesh_key = true;
+                    }
                 }
             }
         }
@@ -119,24 +123,66 @@ bool resolve_guid_to_modl(
         return false;
     }
     out_name = summary.name;
-    if (!summary.has_model_key) {
-        error = "OBJD has no Model key";
-        return false;
-    }
-    if (summary.model_key.type == kResourceTypeModl) {
-        out_modl_key = summary.model_key;
-        return true;
-    }
-    if (summary.model_key.type == kResourceTypeVpxy) {
-        std::vector<uint8_t> vpxy_raw;
-        if (!client_resman.read(summary.model_key, vpxy_raw, error) &&
-            !sim_resman.read(summary.model_key, vpxy_raw, error)) {
-            return false;
+
+    auto exists_in = [&](const core::TgiKey& k) -> bool {
+        return client_resman.find(k) != nullptr || sim_resman.find(k) != nullptr;
+    };
+
+    // 1. Prefer the direct MLOD/MODL key from OBJD 0x8D20ACC6 (or paired MODL sharing the instance ID).
+    if (summary.has_mesh_key) {
+        const core::TgiKey modl_same{kResourceTypeModl, summary.mesh_key.group, summary.mesh_key.instance};
+        if (exists_in(modl_same)) {
+            out_modl_key = modl_same;
+            return true;
         }
-        return extract_modl_from_vpxy(vpxy_raw, out_modl_key, error);
+        const core::TgiKey modl_g0{kResourceTypeModl, 0, summary.mesh_key.instance};
+        if (exists_in(modl_g0)) {
+            out_modl_key = modl_g0;
+            return true;
+        }
+        if (exists_in(summary.mesh_key)) {
+            out_modl_key = summary.mesh_key;
+            return true;
+        }
+        const core::TgiKey mlod_g0{kResourceTypeMlod, 0, summary.mesh_key.instance};
+        if (exists_in(mlod_g0)) {
+            out_modl_key = mlod_g0;
+            return true;
+        }
     }
 
-    error = "OBJD Model key is neither VPXY nor MODL";
+    // 2. Fallback: check MODL/MLOD sharing the 0x8A85AFF3 instance ID.
+    if (summary.has_model_key) {
+        const core::TgiKey modl_same{kResourceTypeModl, summary.model_key.group, summary.model_key.instance};
+        if (exists_in(modl_same)) {
+            out_modl_key = modl_same;
+            return true;
+        }
+        const core::TgiKey modl_g0{kResourceTypeModl, 0, summary.model_key.instance};
+        if (exists_in(modl_g0)) {
+            out_modl_key = modl_g0;
+            return true;
+        }
+        const core::TgiKey mlod_same{kResourceTypeMlod, summary.model_key.group, summary.model_key.instance};
+        if (exists_in(mlod_same)) {
+            out_modl_key = mlod_same;
+            return true;
+        }
+        const core::TgiKey mlod_g0{kResourceTypeMlod, 0, summary.model_key.instance};
+        if (exists_in(mlod_g0)) {
+            out_modl_key = mlod_g0;
+            return true;
+        }
+        if (summary.model_key.type == kResourceTypeVpxy) {
+            std::vector<uint8_t> vpxy_raw;
+            if (client_resman.read(summary.model_key, vpxy_raw, error) ||
+                sim_resman.read(summary.model_key, vpxy_raw, error)) {
+                return extract_modl_from_vpxy(vpxy_raw, out_modl_key, error);
+            }
+        }
+    }
+
+    error = "OBJD has no resolvable MODL/MLOD key";
     return false;
 }
 

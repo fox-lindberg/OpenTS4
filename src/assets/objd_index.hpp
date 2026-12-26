@@ -19,12 +19,15 @@ constexpr uint32_t kResourceTypeObjd = 0xC0DB5AE7u;
 constexpr uint32_t kResourceTypeVpxy = 0xD3044521u;
 constexpr uint32_t kObjdKeyName      = 0xE7F07786u;
 constexpr uint32_t kObjdKeyModel     = 0x8A85AFF3u;
+constexpr uint32_t kObjdKeyModelMesh = 0x8D20ACC6u; // Real TS4 OBJD key holding MODL/MLOD TGI
 
 struct ObjdSummary {
     uint64_t def_id = 0;
     std::string name;
     bool has_model_key = false;
-    core::TgiKey model_key{}; // Typically VPXY (0xD3044521) or MODL (0x01D10F34)
+    core::TgiKey model_key{};      // From 0x8A85AFF3 (RSLT / Model / VPXY)
+    bool has_mesh_key = false;
+    core::TgiKey mesh_key{};       // From 0x8D20ACC6 (MLOD / MODL)
 };
 
 // Parse Name and Model TGI key from a binary OBJD PropertyStream v2 resource.

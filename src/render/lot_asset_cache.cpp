@@ -207,6 +207,10 @@ const CachedObjectModel& LotAssetCache::get_or_load(GpuRenderer& gpu, uint64_t d
     core::TgiKey modl_key{};
     std::string err;
     if (!assets::resolve_guid_to_modl(def_id, sim_resman_, client_resman_, modl_key, model.name, err)) {
+        if (missed_count_ < 8) {
+            std::cout << "[LotAssetCache MISS] def_id=0x" << std::hex << def_id << std::dec
+                      << " name='" << model.name << "' err='" << err << "'\n";
+        }
         ++missed_count_;
         return model_cache_.emplace(def_id, std::move(model)).first->second;
     }

@@ -27,11 +27,6 @@ void push_u32(std::vector<uint8_t>& buf, uint32_t v) {
     for (int i = 0; i < 4; ++i) buf.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFF));
 }
 
-void push_u64(std::vector<uint8_t>& buf, uint64_t v) {
-    push_u32(buf, static_cast<uint32_t>(v & 0xFFFFFFFFULL));
-    push_u32(buf, static_cast<uint32_t>(v >> 32));
-}
-
 void push_f32(std::vector<uint8_t>& buf, float f) {
     uint32_t bits = 0;
     std::memcpy(&bits, &f, sizeof(bits));
@@ -59,8 +54,9 @@ int run_b1_b6_tests() {
         buf.insert(buf.end(), name.begin(), name.end());
 
         const uint32_t model_off = static_cast<uint32_t>(buf.size());
-        push_u32(buf, 4); // 4 u32 words: inst_lo, inst_hi, type, group
-        push_u64(buf, 0x1122334455667788ULL);
+        push_u32(buf, 4); // 4 u32 words: inst_hi, inst_lo, type, group
+        push_u32(buf, 0x11223344u);
+        push_u32(buf, 0x55667788u);
         push_u32(buf, opents4::assets::kResourceTypeVpxy);
         push_u32(buf, 0x00000000u);
 
