@@ -308,10 +308,12 @@ bool decode_rcol_submeshes(
             const int vrtf_ref = resolve_chunk_idx(read_u32_le(ep + 0x08));
             const int vbuf_ref = resolve_chunk_idx(read_u32_le(ep + 0x0C));
             const int ibuf_ref = resolve_chunk_idx(read_u32_le(ep + 0x10));
-            const uint32_t start_idx    = read_u32_le(ep + 0x1C);
-            const uint32_t vertex_count = read_u32_le(ep + 0x28);
-            const uint32_t prim_count   = read_u32_le(ep + 0x2C);
-            (void)vertex_count;
+            const uint32_t stream_offset = read_u32_le(ep + 0x18);
+            const uint32_t start_idx     = read_u32_le(ep + 0x20);
+            const uint32_t min_vtx_idx   = read_u32_le(ep + 0x24);
+            const uint32_t vertex_count  = read_u32_le(ep + 0x28);
+            const uint32_t prim_count    = read_u32_le(ep + 0x2C);
+            (void)min_vtx_idx;
 
             pos += 4 + entry_len;
 
@@ -330,8 +332,27 @@ bool decode_rcol_submeshes(
             std::vector<core::Vec2> uvs;
             std::vector<uint32_t> indices;
             std::string fe, ve, ie;
-            if (!decode_vrtf(rcol_data.subspan(vch.position, vch.length), fmt, fe) ||
-                !decode_vbuf_with_format(rcol_data.subspan(bch.position, bch.length), fmt, positions, uvs, ve) ||
+            if (!decode_vrtf(rcol_data.subspan(vch.position, vch.length), fmt, fe)) {
+                continue;
+            }
+
+            // Slice shared VBUF at stream_offset bytes when multiple groups share one VBUF.
+            std::span<const uint8_t> vb_span = rcol_data.subspan(bch.position, bch.length);
+            std::vector<uint8_t> sliced_vbuf;
+            if (stream_offset > 0 && bch.length > 16 + stream_offset) {
+                const size_t avail = bch.length - 16 - stream_offset;
+                const size_t want = (vertex_count > 0)
+                    ? std::min(avail, static_cast<size_t>(vertex_count) * fmt.stride)
+                    : avail;
+                if (want >= fmt.stride && (want % fmt.stride) == 0) {
+                    sliced_vbuf.resize(16 + want);
+                    std::memcpy(sliced_vbuf.data(), vb_span.data(), 16);
+                    std::memcpy(sliced_vbuf.data() + 16, vb_span.data() + 16 + stream_offset, want);
+                    vb_span = sliced_vbuf;
+                }
+            }
+
+            if (!decode_vbuf_with_format(vb_span, fmt, positions, uvs, ve) ||
                 !decode_ibuf_indices(rcol_data.subspan(ich.position, ich.length), indices, ie)) {
                 continue;
             }
