@@ -218,6 +218,18 @@ int main(int argc, char** argv) {
         has_client_resman = (mounted > 0);
         std::cout << "Mounted " << mounted << " ClientFullBuild packages ("
                   << resman.unique_resource_count() << " unique resources)\n";
+        // When browsing with real client textures, filter out untextured stride=8 proxy MODLs.
+        std::erase_if(decoded, [](const auto& item) {
+            return item.second.stride <= 8 || item.second.uvs.empty();
+        });
+        std::cout << "Filtered to " << decoded.size() << " textured VRTF meshes (stride > 8)\n";
+        if (decoded.empty()) {
+            std::cerr << "No textured VRTF meshes found in package.\n";
+            SDL_DestroyRenderer(renderer);
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return 3;
+        }
     }
 
     size_t idx = 0;
@@ -239,7 +251,8 @@ int main(int argc, char** argv) {
 
         if (current_matds.empty()) return;
         const auto& md = current_matds[mat_idx % current_matds.size()];
-        if (md.has_diffuse_color) {
+        if (md.has_diffuse_color &&
+            (md.diffuse_color.x > 0.02f || md.diffuse_color.y > 0.02f || md.diffuse_color.z > 0.02f)) {
             shade_opts.base_color = md.diffuse_color;
             active_mat_info = "tint";
         }
@@ -386,6 +399,23 @@ int main(int argc, char** argv) {
                 draw_edge(renderer, cam, fw, fh, v2, v0);
             }
         }
+
+        // Crisp on-screen HUD overlay.
+        SDL_SetRenderDrawColor(renderer, 12, 16, 24, 210);
+        const SDL_FRect hud_bar{0.0f, 0.0f, fw, 46.0f};
+        SDL_RenderFillRect(renderer, &hud_bar);
+        SDL_SetRenderDrawColor(renderer, 225, 240, 255, 255);
+        const std::string line1 =
+            "[" + std::to_string(idx + 1) + "/" + std::to_string(decoded.size()) + "]"
+            + " stride=" + std::to_string(mesh.stride)
+            + " verts=" + std::to_string(mesh.positions.size())
+            + " tris=" + std::to_string(mesh.indices.size() / 3)
+            + " mat=" + active_mat_info;
+        SDL_RenderDebugText(renderer, 12.0f, 10.0f, line1.c_str());
+        SDL_SetRenderDrawColor(renderer, 150, 180, 210, 255);
+        SDL_RenderDebugText(
+            renderer, 12.0f, 26.0f,
+            "Left/Right: model | M: swatch | A: alpha | T: texture | W: wire | S: spin | Drag: orbit");
 
         SDL_RenderPresent(renderer);
         SDL_Delay(16);
