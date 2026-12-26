@@ -11,6 +11,7 @@
 #include "assets/dbpf.hpp"
 #include "assets/dds.hpp"
 #include "assets/gfx.hpp"
+#include "gfx/gfx_movie.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -53,12 +54,17 @@ int main(int argc, char** argv) {
 
     size_t gfx_ok = 0;
     size_t gfx_fail = 0;
+    size_t total_syms = 0, total_ext_imgs = 0, total_sub_imgs = 0, total_abc = 0;
     for (const auto* e : gfx_entries) {
         std::vector<uint8_t> raw;
-        opents4::assets::GfxHeader gh;
+        opents4::gfx::GfxMovie gm;
         std::string ge;
-        if (pkg.read_entry(*e, raw, ge) && opents4::assets::parse_gfx_header(raw, gh, ge)) {
+        if (pkg.read_entry(*e, raw, ge) && opents4::gfx::parse_gfx_movie(raw, gm, ge)) {
             ++gfx_ok;
+            total_syms += gm.symbols.size();
+            total_ext_imgs += gm.external_images.size();
+            total_sub_imgs += gm.sub_images.size();
+            total_abc += gm.abc_blocks.size();
         } else {
             ++gfx_fail;
         }
@@ -79,7 +85,11 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "UI.package: " << pkg.entries().size() << " total entries\n"
-              << "  Scaleform GFX decoded: " << gfx_ok << " ok, " << gfx_fail << " failed\n"
+              << "  Scaleform GFX movies:  " << gfx_ok << " ok, " << gfx_fail << " failed\n"
+              << "    AS3 SymbolClass:     " << total_syms << "\n"
+              << "    DefineExternalImg2:  " << total_ext_imgs << "\n"
+              << "    DefineSubImage UV:   " << total_sub_imgs << "\n"
+              << "    DoABC2 bytecode:     " << total_abc << "\n"
               << "  DDS textures decoded:  " << dds_ok << " ok, " << dds_fail << " failed\n";
 
     if (summary_only || dds_entries.empty()) {

@@ -31,6 +31,7 @@ target_link_libraries(opents4_core PRIVATE opents4_warnings)
 # Layer 1: Asset readers (DBPF 2.1, decompression, STBL, RCOL, mesh, DDS, GFX, ResourceManager, Resource.cfg).
 add_library(opents4_assets STATIC
     src/assets/architecture.cpp
+    src/assets/casp.cpp
     src/assets/clip.cpp
     src/assets/compression.cpp
     src/assets/dbpf.cpp
@@ -38,6 +39,7 @@ add_library(opents4_assets STATIC
     src/assets/dds.cpp
     src/assets/geom.cpp
     src/assets/gfx.cpp
+    src/assets/ldnb.cpp
     src/assets/matd.cpp
     src/assets/mesh_rcol.cpp
     src/assets/objd_index.cpp
@@ -62,6 +64,17 @@ add_library(opents4_protocol STATIC
 target_include_directories(opents4_protocol PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(opents4_protocol
     PUBLIC opents4_core
+    PRIVATE opents4_warnings
+)
+
+# Layer 2b: Clean-room Scaleform GFx v15 / SWF parser & UI.package bridge.
+add_library(opents4_gfx STATIC
+    src/gfx/swf_stream.cpp
+    src/gfx/gfx_movie.cpp
+)
+target_include_directories(opents4_gfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(opents4_gfx
+    PUBLIC opents4_assets opents4_core
     PRIVATE opents4_warnings
 )
 
@@ -171,7 +184,7 @@ if(SDL3_FOUND)
     add_executable(opents4_ui_viewer
         tools/opents4_ui_viewer/main.cpp
     )
-    target_link_libraries(opents4_ui_viewer PRIVATE opents4_assets opents4_core SDL3::SDL3 opents4_warnings)
+    target_link_libraries(opents4_ui_viewer PRIVATE opents4_gfx opents4_assets opents4_core SDL3::SDL3 opents4_warnings)
 
     add_executable(opents4_mesh_viewer
         tools/opents4_mesh_viewer/main.cpp
@@ -214,7 +227,8 @@ add_executable(opents4_tests
     tests/test_m9.cpp
     tests/test_b1_b6.cpp
     tests/test_b4_b10.cpp
+    tests/test_gfx_world.cpp
 )
 target_include_directories(opents4_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(opents4_tests PRIVATE opents4_render opents4_audio opents4_sim opents4_runtime opents4_world opents4_protocol opents4_assets opents4_core ZLIB::ZLIB opents4_warnings)
+target_link_libraries(opents4_tests PRIVATE opents4_gfx opents4_render opents4_audio opents4_sim opents4_runtime opents4_world opents4_protocol opents4_assets opents4_core ZLIB::ZLIB opents4_warnings)
 add_test(NAME opents4_tests COMMAND opents4_tests)
