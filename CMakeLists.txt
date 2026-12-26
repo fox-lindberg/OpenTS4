@@ -31,6 +31,7 @@ target_link_libraries(opents4_core PRIVATE opents4_warnings)
 # Layer 1: Asset readers (DBPF 2.1, decompression, STBL, RCOL, mesh, DDS, GFX, ResourceManager, Resource.cfg).
 add_library(opents4_assets STATIC
     src/assets/architecture.cpp
+    src/assets/clip.cpp
     src/assets/compression.cpp
     src/assets/dbpf.cpp
     src/assets/dbpf_writer.cpp
@@ -155,15 +156,17 @@ if(SDL3_FOUND)
     add_library(opents4_gpu STATIC
         src/render/gpu_renderer.cpp
         src/render/lot_asset_cache.cpp
+        src/render/ui_overlay.cpp
     )
     target_include_directories(opents4_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(opents4_gpu PUBLIC opents4_render opents4_assets opents4_core SDL3::SDL3 PRIVATE opents4_warnings)
 
     add_executable(opents4_viewer
         tools/opents4_viewer/main.cpp
+        tools/opents4_viewer/hud_overlay.cpp
         tools/opents4_viewer/live_metal_mode.cpp
     )
-    target_link_libraries(opents4_viewer PRIVATE opents4_gpu opents4_assets opents4_render opents4_sim opents4_world opents4_protocol opents4_core SDL3::SDL3 opents4_warnings)
+    target_link_libraries(opents4_viewer PRIVATE opents4_gpu opents4_audio opents4_assets opents4_render opents4_sim opents4_world opents4_protocol opents4_core SDL3::SDL3 opents4_warnings)
 
     add_executable(opents4_ui_viewer
         tools/opents4_ui_viewer/main.cpp

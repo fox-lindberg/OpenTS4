@@ -42,6 +42,18 @@ struct LiveObjectInfo {
     uint32_t geometry_state = 0;
 };
 
+struct LiveNotification {
+    uint64_t id = 0;
+    std::string title;
+    std::string body;
+};
+
+struct LiveMotiveBar {
+    uint64_t sim_id = 0;
+    std::string name;
+    float value = 50.0f; // [-100..100]
+};
+
 struct LiveSnapshot {
     std::string zone_state = "DISCONNECTED";
     uint64_t zone_id = 0;
@@ -51,8 +63,12 @@ struct LiveSnapshot {
     uint64_t world_id = 0;
     uint64_t lot_id = 0;
     int clock_speed = 1;
+    int64_t funds = 0;
+    std::string clock_label = "Tue, 9:25 PM";
     std::vector<LiveSimInfo> active_sims;
     std::vector<LiveObjectInfo> lot_objects;
+    std::vector<LiveMotiveBar> motives;
+    std::vector<LiveNotification> notifications;
 };
 
 inline std::vector<std::string> split_tabs(const std::string& line) {
@@ -89,6 +105,8 @@ inline bool apply_snapshot_line(const std::string& raw_line, LiveSnapshot& pendi
     if (cols[0] == "STATE" && cols.size() >= 9) {
         pending.active_sims.clear();
         pending.lot_objects.clear();
+        pending.motives.clear();
+        pending.notifications.clear();
         pending.zone_state = cols[1];
         pending.zone_id = std::strtoull(cols[2].c_str(), nullptr, 16);
         pending.household_name = cols[3];
@@ -97,6 +115,22 @@ inline bool apply_snapshot_line(const std::string& raw_line, LiveSnapshot& pendi
         pending.world_id = std::strtoull(cols[6].c_str(), nullptr, 10);
         pending.lot_id = std::strtoull(cols[7].c_str(), nullptr, 10);
         pending.clock_speed = static_cast<int>(std::strtol(cols[8].c_str(), nullptr, 10));
+    } else if (cols[0] == "FUNDS" && cols.size() >= 2) {
+        pending.funds = static_cast<int64_t>(std::strtoll(cols[1].c_str(), nullptr, 10));
+    } else if (cols[0] == "CLOCK" && cols.size() >= 2) {
+        pending.clock_label = cols[1];
+    } else if (cols[0] == "MOTIVE" && cols.size() >= 4) {
+        LiveMotiveBar mb{};
+        mb.sim_id = std::strtoull(cols[1].c_str(), nullptr, 10);
+        mb.name = cols[2];
+        mb.value = std::strtof(cols[3].c_str(), nullptr);
+        pending.motives.push_back(std::move(mb));
+    } else if (cols[0] == "NOTIFY" && cols.size() >= 4) {
+        LiveNotification n{};
+        n.id = std::strtoull(cols[1].c_str(), nullptr, 10);
+        n.title = cols[2];
+        n.body = cols[3];
+        pending.notifications.push_back(std::move(n));
     } else if (cols[0] == "SIM" && cols.size() >= 10) {
         LiveSimInfo sim{};
         sim.id = std::strtoull(cols[1].c_str(), nullptr, 10);

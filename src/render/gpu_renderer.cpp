@@ -87,6 +87,27 @@ fragment float4 fs_main(
     float lit = clamp(0.36 + 0.64 * ndl, 0.0, 1.0);
     return float4(c.rgb * lit, 1.0);
 }
+
+struct UiIn {
+    float2 pos   [[attribute(0)]];
+    float4 color [[attribute(1)]];
+};
+
+struct UiOut {
+    float4 position [[position]];
+    float4 color;
+};
+
+vertex UiOut ui_vs_main(UiIn in [[stage_in]]) {
+    UiOut out;
+    out.position = float4(in.pos, 0.0, 1.0);
+    out.color = in.color;
+    return out;
+}
+
+fragment float4 ui_fs_main(UiOut in [[stage_in]]) {
+    return in.color;
+}
 )";
 
 // Column-major 4x4 matrix multiply: out = a * b.
@@ -347,7 +368,63 @@ bool GpuRenderer::create_pipelines(SDL_GPUTextureFormat color_format, std::strin
         error = std::string("SDL_CreateGPUGraphicsPipeline failed: ") + SDL_GetError();
         return false;
     }
-    return true;
+
+    // Create alpha-blended 2D screen-space UI overlay pipeline.
+    SDL_GPUShaderCreateInfo uvs_info{};
+    uvs_info.code = reinterpret_cast<const Uint8*>(kMslShaderSource);
+    uvs_info.code_size = std::strlen(kMslShaderSource);
+    uvs_info.entrypoint = "ui_vs_main";
+    uvs_info.format = SDL_GPU_SHADERFORMAT_MSL;
+    uvs_info.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+    SDL_GPUShader* uvs = SDL_CreateGPUShader(device_, &uvs_info);
+
+    SDL_GPUShaderCreateInfo ufs_info{};
+    ufs_info.code = reinterpret_cast<const Uint8*>(kMslShaderSource);
+    ufs_info.code_size = std::strlen(kMslShaderSource);
+    ufs_info.entrypoint = "ui_fs_main";
+    ufs_info.format = SDL_GPU_SHADERFORMAT_MSL;
+    ufs_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    SDL_GPUShader* ufs = SDL_CreateGPUShader(device_, &ufs_info);
+
+    if (uvs && ufs) {
+        SDL_GPUVertexBufferDescription uvbd{};
+        uvbd.slot = 0;
+        uvbd.pitch = sizeof(UiVertex);
+        uvbd.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        SDL_GPUVertexAttribute uattrs[2]{};
+        uattrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(UiVertex, x))};
+        uattrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, static_cast<Uint32>(offsetof(UiVertex, r))};
+
+        SDL_GPUColorTargetDescription ucd{};
+        ucd.format = color_format;
+        ucd.blend_state.enable_blend = true;
+        ucd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        ucd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        ucd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        ucd.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        ucd.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        ucd.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+        SDL_GPUGraphicsPipelineCreateInfo upci{};
+        upci.vertex_shader = uvs;
+        upci.fragment_shader = ufs;
+        upci.vertex_input_state.vertex_buffer_descriptions = &uvbd;
+        upci.vertex_input_state.num_vertex_buffers = 1;
+        upci.vertex_input_state.vertex_attributes = uattrs;
+        upci.vertex_input_state.num_vertex_attributes = 2;
+        upci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        upci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        upci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        upci.depth_stencil_state.enable_depth_test = false;
+        upci.depth_stencil_state.enable_depth_write = false;
+        upci.target_info.color_target_descriptions = &ucd;
+        upci.target_info.num_color_targets = 1;
+        upci.target_info.has_depth_stencil_target = false;
+        pipe_ui_ = SDL_CreateGPUGraphicsPipeline(device_, &upci);
+    }
+    if (uvs) SDL_ReleaseGPUShader(device_, uvs);
+    if (ufs) SDL_ReleaseGPUShader(device_, ufs);
+    return pipe_ui_ != nullptr;
 }
 
 void GpuRenderer::shutdown() noexcept {
@@ -357,6 +434,10 @@ void GpuRenderer::shutdown() noexcept {
     if (pipe_solid_2s_)   { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_solid_2s_); pipe_solid_2s_ = nullptr; }
     if (pipe_solid_cull_) { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_solid_cull_); pipe_solid_cull_ = nullptr; }
     if (pipe_wire_)       { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_wire_); pipe_wire_ = nullptr; }
+    if (pipe_ui_)         { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_ui_); pipe_ui_ = nullptr; }
+    if (ui_vbuf_)         { SDL_ReleaseGPUBuffer(device_, ui_vbuf_); ui_vbuf_ = nullptr; }
+    if (ui_tbuf_)         { SDL_ReleaseGPUTransferBuffer(device_, ui_tbuf_); ui_tbuf_ = nullptr; }
+    ui_cap_bytes_ = 0;
     if (depth_tex_)       { SDL_ReleaseGPUTexture(device_, depth_tex_); depth_tex_ = nullptr; }
     if (sampler_)         { SDL_ReleaseGPUSampler(device_, sampler_); sampler_ = nullptr; }
     if (window_)          { SDL_ReleaseWindowFromGPUDevice(device_, window_); window_ = nullptr; }
@@ -511,13 +592,27 @@ void GpuRenderer::destroy_texture(GpuTexture& texture) noexcept {
     texture = {};
 }
 
+bool GpuRenderer::ensure_ui_buffer(uint32_t byte_size) {
+    if (ui_vbuf_ && ui_tbuf_ && ui_cap_bytes_ >= byte_size) return true;
+    const uint32_t new_cap = std::max(byte_size, std::max(ui_cap_bytes_ * 2u, 256u * 1024u));
+    if (ui_vbuf_) { SDL_ReleaseGPUBuffer(device_, ui_vbuf_); ui_vbuf_ = nullptr; }
+    if (ui_tbuf_) { SDL_ReleaseGPUTransferBuffer(device_, ui_tbuf_); ui_tbuf_ = nullptr; }
+    SDL_GPUBufferCreateInfo vbci{SDL_GPU_BUFFERUSAGE_VERTEX, new_cap, 0};
+    SDL_GPUTransferBufferCreateInfo tbci{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, new_cap, 0};
+    ui_vbuf_ = SDL_CreateGPUBuffer(device_, &vbci);
+    ui_tbuf_ = SDL_CreateGPUTransferBuffer(device_, &tbci);
+    ui_cap_bytes_ = (ui_vbuf_ && ui_tbuf_) ? new_cap : 0;
+    return ui_cap_bytes_ >= byte_size;
+}
+
 void GpuRenderer::render_frame(
     const OrbitCamera& cam,
     std::span<const GpuDrawCall> draws,
     const float clear_rgb[3],
     const float light_dir[3],
     float near_plane,
-    float far_plane
+    float far_plane,
+    const UiBatch* ui_overlay
 ) {
     if (!ready()) return;
 
@@ -534,6 +629,25 @@ void GpuRenderer::render_frame(
     if (!ensure_depth_texture(sw, sh)) {
         SDL_SubmitGPUCommandBuffer(cmd);
         return;
+    }
+
+    // Upload 2D UI overlay vertices before starting the render pass.
+    uint32_t ui_vert_count = 0;
+    if (ui_overlay && pipe_ui_ && !ui_overlay->vertices.empty()) {
+        const uint32_t ui_bytes = static_cast<uint32_t>(ui_overlay->vertices.size() * sizeof(UiVertex));
+        if (ensure_ui_buffer(ui_bytes)) {
+            void* mapped = SDL_MapGPUTransferBuffer(device_, ui_tbuf_, true);
+            if (mapped) {
+                std::memcpy(mapped, ui_overlay->vertices.data(), ui_bytes);
+                SDL_UnmapGPUTransferBuffer(device_, ui_tbuf_);
+                SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+                SDL_GPUTransferBufferLocation src{ui_tbuf_, 0};
+                SDL_GPUBufferRegion dst{ui_vbuf_, 0, ui_bytes};
+                SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+                SDL_EndGPUCopyPass(copy);
+                ui_vert_count = static_cast<uint32_t>(ui_overlay->vertices.size());
+            }
+        }
     }
 
     float vp[16];
@@ -589,6 +703,21 @@ void GpuRenderer::render_frame(
     }
 
     SDL_EndGPURenderPass(pass);
+
+    // Optional alpha-blended 2D screen-space UI overlay pass on top of the 3D scene.
+    if (ui_vert_count > 0 && pipe_ui_ && ui_vbuf_) {
+        SDL_GPUColorTargetInfo ui_ct{};
+        ui_ct.texture = swap_tex;
+        ui_ct.load_op = SDL_GPU_LOADOP_LOAD;
+        ui_ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* upass = SDL_BeginGPURenderPass(cmd, &ui_ct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(upass, pipe_ui_);
+        SDL_GPUBufferBinding uvb{ui_vbuf_, 0};
+        SDL_BindGPUVertexBuffers(upass, 0, &uvb, 1);
+        SDL_DrawGPUPrimitives(upass, ui_vert_count, 1, 0, 0);
+        SDL_EndGPURenderPass(upass);
+    }
+
     SDL_SubmitGPUCommandBuffer(cmd);
 }
 
