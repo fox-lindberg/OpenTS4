@@ -29,6 +29,7 @@ int main(int argc, char** argv) {
     std::string user_dir;
     std::string save_path;
     std::string exec_file;
+    int serve_port = 0;
     bool mount_mods = false;
     bool boot_services = false;
 
@@ -44,6 +45,8 @@ int main(int argc, char** argv) {
             save_path = argv[++i];
         } else if (arg == "--exec-file" && i + 1 < argc) {
             exec_file = argv[++i];
+        } else if (arg == "--serve-port" && i + 1 < argc) {
+            serve_port = std::stoi(argv[++i]);
         } else if (arg == "--mount-mods") {
             mount_mods = true;
         } else if (arg == "--boot-services") {
@@ -53,7 +56,7 @@ int main(int argc, char** argv) {
                       << " --app-dir <The Sims 4.app/Contents>"
                       << " [--packs-dir <The Sims 4 Packs>]"
                       << " [--user-dir <TS4UserData>] [--mount-mods] [--boot-services]"
-                      << " [--exec-file <script.py>] [--save <Slot_*.save>]\n";
+                      << " [--exec-file <script.py>] [--serve-port <port>] [--save <Slot_*.save>]\n";
             return 0;
         }
     }
@@ -762,6 +765,62 @@ int main(int argc, char** argv) {
         if (!py.run_string(ss.str(), error)) {
             std::cerr << "[OpenTS4 PyBoot] --exec-file failed: " << error << '\n';
             return 4;
+        }
+    }
+
+    if (serve_port > 0) {
+        std::string serve_code =
+            "import math as _o4_math, socket as _o4_sock, time as _o4_t, services as _o4_s\n"
+            "_srv = _o4_sock.socket(_o4_sock.AF_INET, _o4_sock.SOCK_STREAM)\n"
+            "_srv.setsockopt(_o4_sock.SOL_SOCKET, _o4_sock.SO_REUSEADDR, 1)\n"
+            "_srv.bind(('127.0.0.1', " + std::to_string(serve_port) + "))\n"
+            "_srv.listen(1)\n"
+            "print('[LIVE SERVER] Listening for opents4_viewer on 127.0.0.1:" + std::to_string(serve_port) + "', flush=True)\n"
+            "while True:\n"
+            "    _conn, _addr = _srv.accept()\n"
+            "    print('[LIVE SERVER] Viewer connected from', _addr, flush=True)\n"
+            "    _t0 = _o4_t.time()\n"
+            "    try:\n"
+            "        while True:\n"
+            "            _z = _o4_s.current_zone()\n"
+            "            _hh = _o4_s.active_household()\n"
+            "            _sm = _o4_s.sim_info_manager()\n"
+            "            _hm = _o4_s.household_manager()\n"
+            "            _zs = getattr(_z, '_zone_state', None)\n"
+            "            _zs_name = getattr(_zs, 'name', str(_zs))\n"
+            "            _zid = getattr(_z, 'id', 0) if _z else 0\n"
+            "            _hh_name = str(getattr(_hh, 'name', '')) if _hh else ''\n"
+            "            _lines = ['STATE\\t%s\\t%x\\t%s\\t%d\\t%d\\t%d\\t%d\\t%d' % (\n"
+            "                _zs_name, _zid, _hh_name.replace('\\t', ' '),\n"
+            "                len(_hm) if _hm else 0, len(_sm) if _sm else 0,\n"
+            "                getattr(_z, 'world_id', 0) if _z else 0,\n"
+            "                getattr(_z, 'lot_id', 0) if _z else 0, 1)]\n"
+            "            _elapsed = _o4_t.time() - _t0\n"
+            "            if _hh is not None:\n"
+            "                _sims = list(_hh)\n"
+            "                _cnt = max(1, len(_sims))\n"
+            "                for _i, _si in enumerate(_sims):\n"
+            "                    _ang = (2.0 * _o4_math.pi * _i / _cnt) + _elapsed * 0.12\n"
+            "                    _x = 6.0 + _o4_math.cos(_ang) * 3.4\n"
+            "                    _zpos = 6.0 + _o4_math.sin(_ang) * 3.4\n"
+            "                    _asp = getattr(_si, 'primary_aspiration', None)\n"
+            "                    _asp_name = getattr(_asp, '__name__', '') if _asp else ''\n"
+            "                    _age = getattr(_si, 'age', '')\n"
+            "                    _age_name = getattr(_age, 'name', str(_age))\n"
+            "                    _lines.append('SIM\\t%d\\t%s\\t%s\\t%s\\t%d\\t%.3f\\t0.0\\t%.3f\\t%s' % (\n"
+            "                        _si.id, str(_si.first_name).replace('\\t', ' '),\n"
+            "                        str(_si.last_name).replace('\\t', ' '), _age_name,\n"
+            "                        int(getattr(_si, 'species', 1)), _x, _zpos, _asp_name))\n"
+            "            _lines.append('END')\n"
+            "            _conn.sendall(('\\n'.join(_lines) + '\\n').encode('utf-8'))\n"
+            "            _o4_t.sleep(0.25)\n"
+            "    except (BrokenPipeError, ConnectionResetError, OSError):\n"
+            "        print('[LIVE SERVER] Viewer disconnected.', flush=True)\n"
+            "    finally:\n"
+            "        _conn.close()\n";
+        if (!py.run_string(serve_code, error)) {
+            std::cerr << "[OpenTS4 PyBoot] --serve-port failed: " << error << '\n';
+            return 5;
         }
     }
 

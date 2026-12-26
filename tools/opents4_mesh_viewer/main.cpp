@@ -7,12 +7,15 @@
 //   Left-drag    : orbit camera
 //   Scroll       : zoom in/out
 //   Left / Right : previous / next real Maxis 3D object
+//   W            : toggle wireframe overlay
+//   S            : toggle auto-orbit spin
 //   --summary    : headless verify decoding sample real MODLs and exit
 //   Esc / Q      : quit
 
 #include "assets/dbpf.hpp"
 #include "assets/mesh_rcol.hpp"
 #include "render/camera.hpp"
+#include "render/shaded_mesh.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -125,6 +128,12 @@ int main(int argc, char** argv) {
 
     bool running = true;
     bool dragging = false;
+    bool show_wire = false;
+    bool auto_spin = true;
+    std::vector<opents4::render::ShadedTriangle> tris;
+    std::vector<SDL_Vertex> verts;
+    opents4::render::ShadeOptions shade_opts;
+
     while (running) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -134,6 +143,8 @@ int main(int argc, char** argv) {
                 if (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_Q) running = false;
                 else if (ev.key.key == SDLK_RIGHT) { idx = (idx + 1) % decoded.size(); frame_current(); }
                 else if (ev.key.key == SDLK_LEFT) { idx = (idx == 0) ? decoded.size() - 1 : idx - 1; frame_current(); }
+                else if (ev.key.key == SDLK_W) { show_wire = !show_wire; }
+                else if (ev.key.key == SDLK_S) { auto_spin = !auto_spin; }
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) {
                 dragging = true;
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT) {
@@ -145,6 +156,10 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (auto_spin && !dragging) {
+            cam.orbit(0.008f, 0.0f);
+        }
+
         int rw = 1024, rh = 768;
         SDL_GetRenderOutputSize(renderer, &rw, &rh);
         const float fw = static_cast<float>(rw);
@@ -153,15 +168,36 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 18, 22, 30, 255);
         SDL_RenderClear(renderer);
 
+        // Draw depth-sorted flat-shaded 3D triangles via SDL_RenderGeometry.
         const auto& mesh = decoded[idx].second;
-        SDL_SetRenderDrawColor(renderer, 100, 220, 255, 255);
-        for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-            const auto& v0 = mesh.positions[mesh.indices[i + 0]];
-            const auto& v1 = mesh.positions[mesh.indices[i + 1]];
-            const auto& v2 = mesh.positions[mesh.indices[i + 2]];
-            draw_edge(renderer, cam, fw, fh, v0, v1);
-            draw_edge(renderer, cam, fw, fh, v1, v2);
-            draw_edge(renderer, cam, fw, fh, v2, v0);
+        opents4::render::build_shaded_triangles(mesh.positions, mesh.indices, cam, fw, fh, shade_opts, tris);
+        verts.clear();
+        verts.reserve(tris.size() * 3);
+        for (const auto& t : tris) {
+            const SDL_FColor col{
+                static_cast<float>(t.r) / 255.0f,
+                static_cast<float>(t.g) / 255.0f,
+                static_cast<float>(t.b) / 255.0f,
+                1.0f,
+            };
+            verts.push_back(SDL_Vertex{{t.x0, t.y0}, col, {0.0f, 0.0f}});
+            verts.push_back(SDL_Vertex{{t.x1, t.y1}, col, {0.0f, 0.0f}});
+            verts.push_back(SDL_Vertex{{t.x2, t.y2}, col, {0.0f, 0.0f}});
+        }
+        if (!verts.empty()) {
+            SDL_RenderGeometry(renderer, nullptr, verts.data(), static_cast<int>(verts.size()), nullptr, 0);
+        }
+
+        if (show_wire) {
+            SDL_SetRenderDrawColor(renderer, 100, 220, 255, 180);
+            for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+                const auto& v0 = mesh.positions[mesh.indices[i + 0]];
+                const auto& v1 = mesh.positions[mesh.indices[i + 1]];
+                const auto& v2 = mesh.positions[mesh.indices[i + 2]];
+                draw_edge(renderer, cam, fw, fh, v0, v1);
+                draw_edge(renderer, cam, fw, fh, v1, v2);
+                draw_edge(renderer, cam, fw, fh, v2, v0);
+            }
         }
 
         SDL_RenderPresent(renderer);
