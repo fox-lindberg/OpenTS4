@@ -22,6 +22,9 @@ struct AbcFile {
     uint32_t namespace_count = 0;
     uint32_t ns_set_count = 0;
     uint32_t multiname_count = 0;
+    uint32_t method_count = 0;
+    std::vector<std::string> namespaces;
+    std::vector<std::string> multinames;
 };
 
 // Parse the version and constant pool (ints, uints, doubles, UTF-8 strings) of a DoABC2 block.

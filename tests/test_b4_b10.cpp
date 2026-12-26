@@ -76,7 +76,8 @@ int run_b4_b10_tests() {
             push_f32(g, static_cast<float>(i)); push_f32(g, 1.0f); push_f32(g, 0.0f);
             push_f32(g, 0.5f); push_f32(g, 0.25f);
         }
-        push_u8(g, 2); // u16 indices
+        push_u32(g, 1); // num_face_point_lists
+        push_u8(g, 2);  // u16 indices
         push_u32(g, 3);
         push_u16(g, 0); push_u16(g, 1); push_u16(g, 2);
 

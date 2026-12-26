@@ -190,10 +190,11 @@ bool decode_geom_chunk(
         }
     }
 
-    // Face index block: u32 num_face_points, u8 bytes_per_index (usually 2), indices.
+    // Face index block: u32 num_face_point_lists (usually 1), u8 bytes_per_index (2 or 4), u32 num_face_points.
+    uint32_t num_lists = 0;
     uint32_t num_pts = 0;
     uint8_t bpi = 0;
-    if (!r.read_u8(bpi) || !r.read_u32(num_pts)) {
+    if (!r.read_u32(num_lists) || num_lists == 0 || !r.read_u8(bpi) || !r.read_u32(num_pts)) {
         error = "GEOM face index header truncated";
         return false;
     }

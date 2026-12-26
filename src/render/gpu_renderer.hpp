@@ -55,6 +55,14 @@ struct GpuDrawCall {
     bool wireframe = false;
 };
 
+// Screen-space textured sprite quad for real UI.package DDS atlas rendering.
+struct UiSpriteDraw {
+    const GpuTexture* texture = nullptr;
+    float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+    float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
+    float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+};
+
 // Build a column-major 4x4 TRS matrix from translation, quaternion (x,y,z,w), and uniform scale.
 void make_trs_matrix(
     float tx, float ty, float tz,
@@ -102,7 +110,7 @@ public:
     );
     void destroy_texture(GpuTexture& texture) noexcept;
 
-    // Render one frame (3D world + optional 2D alpha-blended UI overlay) to swapchain.
+    // Render one frame (3D world + optional real UI.package sprites + optional 2D UI overlay).
     void render_frame(
         const OrbitCamera& cam,
         std::span<const GpuDrawCall> draws,
@@ -110,7 +118,8 @@ public:
         const float light_dir[3],
         float near_plane = 0.05f,
         float far_plane = 500.0f,
-        const UiBatch* ui_overlay = nullptr
+        const UiBatch* ui_overlay = nullptr,
+        std::span<const UiSpriteDraw> sprites = {}
     );
 
 private:
@@ -135,6 +144,7 @@ private:
     SDL_GPUGraphicsPipeline* pipe_solid_cull_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_wire_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_ui_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_sprite_ = nullptr;
 };
 
 } // namespace opents4::render

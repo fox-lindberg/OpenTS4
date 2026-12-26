@@ -124,6 +124,85 @@ bool parse_abc_header(
         out.strings.push_back(std::move(s));
     }
 
+    // Namespaces (kind u8 + name string index u30).
+    if (!r.read_u30(out.namespace_count) || out.namespace_count > 1000000) {
+        error = "ABC namespace_count invalid"; return false;
+    }
+    out.namespaces.reserve(out.namespace_count ? out.namespace_count : 1);
+    out.namespaces.emplace_back("");
+    for (uint32_t i = 1; i < out.namespace_count; ++i) {
+        uint8_t kind = 0;
+        uint32_t name_idx = 0;
+        if (!r.read_u8(kind) || !r.read_u30(name_idx)) { error = "ABC namespace truncated"; return false; }
+        out.namespaces.push_back(name_idx < out.strings.size() ? out.strings[name_idx] : "");
+    }
+
+    // Namespace sets (count u30 + count * ns_idx u30).
+    if (!r.read_u30(out.ns_set_count) || out.ns_set_count > 1000000) {
+        error = "ABC ns_set_count invalid"; return false;
+    }
+    for (uint32_t i = 1; i < out.ns_set_count; ++i) {
+        uint32_t cnt = 0;
+        if (!r.read_u30(cnt) || cnt > 65536) { error = "ABC ns_set len invalid"; return false; }
+        for (uint32_t j = 0; j < cnt; ++j) {
+            uint32_t idx = 0;
+            if (!r.read_u30(idx)) { error = "ABC ns_set entry truncated"; return false; }
+        }
+    }
+
+    // Multinames (kind u8 + payload by AVM2 kind).
+    if (!r.read_u30(out.multiname_count) || out.multiname_count > 2000000) {
+        error = "ABC multiname_count invalid"; return false;
+    }
+    out.multinames.reserve(out.multiname_count ? out.multiname_count : 1);
+    out.multinames.emplace_back("");
+    for (uint32_t i = 1; i < out.multiname_count; ++i) {
+        uint8_t kind = 0;
+        if (!r.read_u8(kind)) { error = "ABC multiname kind truncated"; return false; }
+        std::string label;
+        switch (kind) {
+            case 0x07: case 0x0D: { // QName / QNameA
+                uint32_t ns = 0, nm = 0;
+                if (!r.read_u30(ns) || !r.read_u30(nm)) { error = "ABC QName truncated"; return false; }
+                if (nm < out.strings.size()) label = out.strings[nm];
+                break;
+            }
+            case 0x0F: case 0x10: { // RTQName / RTQNameA
+                uint32_t nm = 0;
+                if (!r.read_u30(nm)) { error = "ABC RTQName truncated"; return false; }
+                if (nm < out.strings.size()) label = out.strings[nm];
+                break;
+            }
+            case 0x11: case 0x12: // RTQNameL / RTQNameLA
+                break;
+            case 0x09: case 0x0E: { // Multiname / MultinameA
+                uint32_t nm = 0, nss = 0;
+                if (!r.read_u30(nm) || !r.read_u30(nss)) { error = "ABC Multiname truncated"; return false; }
+                if (nm < out.strings.size()) label = out.strings[nm];
+                break;
+            }
+            case 0x1B: case 0x1C: { // MultinameL / MultinameLA
+                uint32_t nss = 0;
+                if (!r.read_u30(nss)) { error = "ABC MultinameL truncated"; return false; }
+                break;
+            }
+            case 0x1D: { // TypeName (generic)
+                uint32_t base = 0, pcnt = 0;
+                if (!r.read_u30(base) || !r.read_u30(pcnt) || pcnt > 16) { error = "ABC TypeName truncated"; return false; }
+                for (uint32_t p = 0; p < pcnt; ++p) {
+                    uint32_t pidx = 0;
+                    if (!r.read_u30(pidx)) { error = "ABC TypeName param truncated"; return false; }
+                }
+                break;
+            }
+            default:
+                error = "ABC unknown multiname kind";
+                return false;
+        }
+        out.multinames.push_back(std::move(label));
+    }
+
+    (void)r.read_u30(out.method_count);
     return true;
 }
 

@@ -108,6 +108,34 @@ vertex UiOut ui_vs_main(UiIn in [[stage_in]]) {
 fragment float4 ui_fs_main(UiOut in [[stage_in]]) {
     return in.color;
 }
+
+struct SpriteIn {
+    float2 pos   [[attribute(0)]];
+    float2 uv    [[attribute(1)]];
+    float4 tint  [[attribute(2)]];
+};
+
+struct SpriteOut {
+    float4 position [[position]];
+    float2 uv;
+    float4 tint;
+};
+
+vertex SpriteOut sprite_vs_main(SpriteIn in [[stage_in]]) {
+    SpriteOut out;
+    out.position = float4(in.pos, 0.0, 1.0);
+    out.uv = in.uv;
+    out.tint = in.tint;
+    return out;
+}
+
+fragment float4 sprite_fs_main(
+    SpriteOut in [[stage_in]],
+    texture2d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]]
+) {
+    return tex.sample(samp, in.uv) * in.tint;
+}
 )";
 
 // Column-major 4x4 matrix multiply: out = a * b.
@@ -424,7 +452,66 @@ bool GpuRenderer::create_pipelines(SDL_GPUTextureFormat color_format, std::strin
     }
     if (uvs) SDL_ReleaseGPUShader(device_, uvs);
     if (ufs) SDL_ReleaseGPUShader(device_, ufs);
-    return pipe_ui_ != nullptr;
+    if (!pipe_ui_) return false;
+
+    // Create alpha-blended textured 2D UI sprite pipeline (real UI.package DDS atlases).
+    SDL_GPUShaderCreateInfo svs_info{};
+    svs_info.code = reinterpret_cast<const Uint8*>(kMslShaderSource);
+    svs_info.code_size = std::strlen(kMslShaderSource);
+    svs_info.entrypoint = "sprite_vs_main";
+    svs_info.format = SDL_GPU_SHADERFORMAT_MSL;
+    svs_info.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+    SDL_GPUShader* svs = SDL_CreateGPUShader(device_, &svs_info);
+
+    SDL_GPUShaderCreateInfo sfs_info{};
+    sfs_info.code = reinterpret_cast<const Uint8*>(kMslShaderSource);
+    sfs_info.code_size = std::strlen(kMslShaderSource);
+    sfs_info.entrypoint = "sprite_fs_main";
+    sfs_info.format = SDL_GPU_SHADERFORMAT_MSL;
+    sfs_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    sfs_info.num_samplers = 1;
+    SDL_GPUShader* sfs = SDL_CreateGPUShader(device_, &sfs_info);
+
+    if (svs && sfs) {
+        SDL_GPUVertexBufferDescription svbd{};
+        svbd.slot = 0;
+        svbd.pitch = sizeof(float) * 8; // pos(2) + uv(2) + tint(4)
+        svbd.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        SDL_GPUVertexAttribute sattrs[3]{};
+        sattrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0};
+        sattrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, sizeof(float) * 2};
+        sattrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, sizeof(float) * 4};
+
+        SDL_GPUColorTargetDescription scd{};
+        scd.format = color_format;
+        scd.blend_state.enable_blend = true;
+        scd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        scd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        scd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        scd.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        scd.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        scd.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+        SDL_GPUGraphicsPipelineCreateInfo spci{};
+        spci.vertex_shader = svs;
+        spci.fragment_shader = sfs;
+        spci.vertex_input_state.vertex_buffer_descriptions = &svbd;
+        spci.vertex_input_state.num_vertex_buffers = 1;
+        spci.vertex_input_state.vertex_attributes = sattrs;
+        spci.vertex_input_state.num_vertex_attributes = 3;
+        spci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        spci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        spci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        spci.depth_stencil_state.enable_depth_test = false;
+        spci.depth_stencil_state.enable_depth_write = false;
+        spci.target_info.color_target_descriptions = &scd;
+        spci.target_info.num_color_targets = 1;
+        spci.target_info.has_depth_stencil_target = false;
+        pipe_sprite_ = SDL_CreateGPUGraphicsPipeline(device_, &spci);
+    }
+    if (svs) SDL_ReleaseGPUShader(device_, svs);
+    if (sfs) SDL_ReleaseGPUShader(device_, sfs);
+    return pipe_sprite_ != nullptr;
 }
 
 void GpuRenderer::shutdown() noexcept {
@@ -435,6 +522,7 @@ void GpuRenderer::shutdown() noexcept {
     if (pipe_solid_cull_) { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_solid_cull_); pipe_solid_cull_ = nullptr; }
     if (pipe_wire_)       { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_wire_); pipe_wire_ = nullptr; }
     if (pipe_ui_)         { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_ui_); pipe_ui_ = nullptr; }
+    if (pipe_sprite_)     { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_sprite_); pipe_sprite_ = nullptr; }
     if (ui_vbuf_)         { SDL_ReleaseGPUBuffer(device_, ui_vbuf_); ui_vbuf_ = nullptr; }
     if (ui_tbuf_)         { SDL_ReleaseGPUTransferBuffer(device_, ui_tbuf_); ui_tbuf_ = nullptr; }
     ui_cap_bytes_ = 0;
@@ -612,8 +700,10 @@ void GpuRenderer::render_frame(
     const float light_dir[3],
     float near_plane,
     float far_plane,
-    const UiBatch* ui_overlay
+    const UiBatch* ui_overlay,
+    std::span<const UiSpriteDraw> sprites
 ) {
+    (void)sprites;
     if (!ready()) return;
 
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
