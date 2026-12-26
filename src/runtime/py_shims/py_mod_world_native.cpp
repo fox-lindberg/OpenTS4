@@ -277,7 +277,32 @@ PyMODINIT_FUNC PyInit__pathing(void) {
     if (PyObject* c = make_stub_type("PathNode")) PyModule_AddObject(mod, "PathNode", c);
     if (PyObject* c = make_stub_type("PathNodeList")) PyModule_AddObject(mod, "PathNodeList", c);
     if (PyObject* c = make_stub_type("PathPlanContext")) PyModule_AddObject(mod, "PathPlanContext", c);
-    if (PyObject* c = make_stub_type("RoutingContext")) PyModule_AddObject(mod, "RoutingContext", c);
+    PyRun_SimpleString(
+        "class _O4RoutingContext:\n"
+        "    def __init__(self, agent_id=0, *a, **k):\n"
+        "        self.agent_id = agent_id\n"
+        "        self.key_mask = 0\n"
+        "        self.agent_radius = 0.25\n"
+        "        self.max_allowed_wading_depth = 0.0\n"
+        "        self.min_allowed_wading_depth = 0.0\n"
+        "        self.ignore_footprint_contour = False\n"
+        "    def set_key_mask(self, mask, *a, **k): self.key_mask = mask\n"
+        "    def get_key_mask(self): return self.key_mask\n"
+        "    def set_discouragement_cost(self, *a, **k): pass\n"
+        "    def set_obstacle_cost(self, *a, **k): pass\n"
+        "    def set_traversal_cost(self, *a, **k): pass\n"
+        "    def set_portal_key_mask(self, *a, **k): pass\n"
+        "    def set_portal_cost_override(self, *a, **k): pass\n"
+        "    def get_portal_key_mask(self): return 0\n"
+        "    def clear_portal_cost_overrides(self): pass\n"
+        "    def clone(self):\n"
+        "        c = _O4RoutingContext(self.agent_id)\n"
+        "        c.key_mask = self.key_mask\n"
+        "        return c\n"
+    );
+    if (PyObject* mm = PyImport_AddModule("__main__")) {
+        if (PyObject* c = PyObject_GetAttrString(mm, "_O4RoutingContext")) PyModule_AddObject(mod, "RoutingContext", c);
+    }
     if (PyObject* c = make_stub_type("SurfaceIdentifier")) PyModule_AddObject(mod, "SurfaceIdentifier", c);
     if (PyObject* c = make_stub_type("connectivity_handle")) PyModule_AddObject(mod, "connectivity_handle", c);
     if (PyObject* c = make_stub_type("connectivity_handle_list")) PyModule_AddObject(mod, "connectivity_handle_list", c);
