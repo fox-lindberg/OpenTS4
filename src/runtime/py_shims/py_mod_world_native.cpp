@@ -313,6 +313,24 @@ PyMODINIT_FUNC PyInit__pathing(void) {
 }
 
 // --- _buildbuy (93 funcs, 0 types, 0 consts) ---
+// Pass through the requested object definition GUID so DefinitionManager.get() loads real OBJD resources.
+// Signature from build_buy.py: get_vetted_object_defn_guid(zone_id, obj_id, definition_id)
+PyObject* py_bb_get_vetted_object_defn_guid(PyObject*, PyObject* args, PyObject* kw) {
+    PyObject* def_id = nullptr;
+    if (args && PyTuple_Size(args) >= 3) {
+        def_id = PyTuple_GetItem(args, 2);
+    } else if (args && PyTuple_Size(args) >= 2) {
+        def_id = PyTuple_GetItem(args, 1);
+    } else if (kw) {
+        def_id = PyDict_GetItemString(kw, "obj_def_guid");
+    }
+    if (!def_id) {
+        Py_RETURN_NONE;
+    }
+    Py_INCREF(def_id);
+    return def_id;
+}
+
 PyMethodDef g_buildbuy_methods[] = {
     {"add_object_to_buildbuy_system", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"add_object_to_household_inventory", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
@@ -376,7 +394,7 @@ PyMethodDef g_buildbuy_methods[] = {
     {"get_user_in_bb", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"get_variant_group_id", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"get_venue_tier", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
-    {"get_vetted_object_defn_guid", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
+    {"get_vetted_object_defn_guid", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_bb_get_vetted_object_defn_guid)), METH_VARARGS | METH_KEYWORDS, "Return requested definition GUID"},
     {"get_wall_contours", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_empty_list)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"get_zones_cached_objects", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_none)), METH_VARARGS | METH_KEYWORDS, "Shim"},
     {"has_any_objects_in_household_inventory", reinterpret_cast<PyCFunction>(reinterpret_cast<void(*)()>(py_false)), METH_VARARGS | METH_KEYWORDS, "Shim"},
@@ -516,7 +534,12 @@ PyMODINIT_FUNC PyInit__cas(void) {
         "    def get_current_outfit(self): return self.outfit_type_and_index\n"
         "    def add_outfit(self, *a, **k): return _O4CasOutfitData()\n"
         "    def remove_outfit(self, *a, **k): pass\n"
+        "    def generate_outfit(self, *a, **k): return False\n"
+        "    def get_outfit(self, *a, **k): return _O4CasOutfitData()\n"
         "    def generate_merged_outfit(self, *a, **k): pass\n"
+        "    def generate_merged_outfits_for_category(self, *a, **k): pass\n"
+        "    def get_outfits_in_category(self, *a, **k): return ()\n"
+        "    def update_gender_for_traits(self, *a, **k): pass\n"
         "    def update_part_ids(self, *a, **k): pass\n"
         "    def resolve_skintone_helper(self, *a, **k): pass\n"
         "    def __getattr__(self, name): return 0\n"

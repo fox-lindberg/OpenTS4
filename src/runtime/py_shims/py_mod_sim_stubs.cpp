@@ -223,7 +223,8 @@ PyMethodDef g_zone_methods[] = {
     {"is_displayable", py_true, METH_VARARGS, "Stub"},
     {"is_entitled_pack", py_zone_pack_available, METH_VARARGS, "Base game entitlement"},
     {"is_event_enabled", py_false, METH_VARARGS, "Stub"},
-    {"is_granted_or_non_account_reward_item", py_false, METH_VARARGS, "Stub"},
+    // Return True so non-account-reward base/pack items (aspirations, traits, etc.) are not filtered out.
+    {"is_granted_or_non_account_reward_item", py_true, METH_VARARGS, "Treat non-reward items as granted"},
     {"is_installed_pack", py_zone_pack_available, METH_VARARGS, "Base game installed check"},
     {"remove_sim", py_none, METH_VARARGS, "Stub"},
     {"set_initial_unit_rent_prices", py_none, METH_VARARGS, "Stub"},
