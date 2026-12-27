@@ -8,6 +8,7 @@ This folder collects **publicly documented, community reverse-engineered *The Si
 - [animation_and_rigs.md](animation_and_rigs.md) — `RIG`, `CLIP` / `S3CLIP`, 12-bit quaternion quantization
 - [ui_scaleform_gfx.md](ui_scaleform_gfx.md) — `UI.package`, Scaleform `GFX` v15, `DefineExternalImage2`, `DefineSubImage`, `DoABC2`
 - [lot_architecture_and_audio.md](lot_architecture_and_audio.md) — `LDNB v3`, `.blueprint`/`.bpi`, Build Mode resource types, `SNR`/`SNS`/`AUDT`/`EALayer3`
+- [maxis_official_talks.md](maxis_official_talks.md) — Official EA/Maxis GDC talks (SmartSim, Posture Graph, Concurrent Interactions, Lighting/Rooms)
 
 ## Master Resource Type ID Table (Verified + Community)
 
