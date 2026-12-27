@@ -24,6 +24,7 @@ struct DecodedCasp {
     uint32_t tgi_offset = 0;
     std::vector<core::TgiKey> tgi_table;
     std::vector<core::TgiKey> geom_refs; // Filtered 0x015A1849 entries
+    std::vector<core::TgiKey> rle2_refs; // Filtered 0x3453CF95 diffuse texture entries
 };
 
 // Parse a binary CASP resource header, name, and trailing TGI table.

@@ -10,6 +10,7 @@
 #include "assets/mesh_rcol.hpp"
 #include "assets/objd_index.hpp"
 #include "assets/rcol.hpp"
+#include "assets/rle.hpp"
 #include "assets/stbl.hpp"
 
 #include <filesystem>
@@ -195,10 +196,10 @@ void LotAssetCache::shutdown(GpuRenderer& gpu) noexcept {
         gpu.destroy_texture(tex);
     }
     tex_cache_.clear();
-    for (auto& [_, gm] : casp_geom_cache_) {
-        gpu.destroy_mesh(gm);
+    for (auto& [_, cp] : casp_part_cache_) {
+        gpu.destroy_mesh(cp.mesh);
     }
-    casp_geom_cache_.clear();
+    casp_part_cache_.clear();
     gpu.destroy_mesh(fallback_cube_);
     gpu.destroy_mesh(sim_body_);
     has_sim_body_ = false;
@@ -247,13 +248,13 @@ bool LotAssetCache::load_sim_body_geom(GpuRenderer& gpu) {
     return false;
 }
 
-const GpuMesh* LotAssetCache::get_or_load_casp_geom(GpuRenderer& gpu, uint64_t casp_id) {
-    auto it = casp_geom_cache_.find(casp_id);
-    if (it != casp_geom_cache_.end()) {
-        return it->second.vbuf ? &it->second : nullptr;
+const CachedCaspPart* LotAssetCache::get_or_load_casp_part(GpuRenderer& gpu, uint64_t casp_id) {
+    auto it = casp_part_cache_.find(casp_id);
+    if (it != casp_part_cache_.end()) {
+        return it->second.mesh.vbuf ? &it->second : nullptr;
     }
 
-    GpuMesh mesh{};
+    CachedCaspPart part{};
     if (mounted_ && casp_id != 0) {
         std::string err;
         std::vector<uint8_t> craw;
@@ -285,14 +286,30 @@ const GpuMesh* LotAssetCache::get_or_load_casp_geom(GpuRenderer& gpu, uint64_t c
                         best_geom.uvs[i].x,       best_geom.uvs[i].z,
                     };
                 }
-                if (!gpu.upload_mesh(verts, best_geom.indices, mesh, err)) {
-                    mesh = {};
+                if (!gpu.upload_mesh(verts, best_geom.indices, part.mesh, err)) {
+                    part.mesh = {};
+                }
+            }
+            // Resolve first valid RLE2 diffuse texture referenced by this CASP part.
+            if (part.mesh.vbuf) {
+                for (const auto& rk : casp.rle2_refs) {
+                    const GpuTexture* tex = get_or_load_texture(gpu, rk);
+                    if (tex) {
+                        part.texture = tex;
+                        part.alpha_cutout = tex->has_alpha_cutout;
+                        break;
+                    }
                 }
             }
         }
     }
-    auto [ins, _] = casp_geom_cache_.emplace(casp_id, mesh);
-    return ins->second.vbuf ? &ins->second : nullptr;
+    auto [ins, _] = casp_part_cache_.emplace(casp_id, part);
+    return ins->second.mesh.vbuf ? &ins->second : nullptr;
+}
+
+const GpuMesh* LotAssetCache::get_or_load_casp_geom(GpuRenderer& gpu, uint64_t casp_id) {
+    const CachedCaspPart* part = get_or_load_casp_part(gpu, casp_id);
+    return part ? &part->mesh : nullptr;
 }
 
 const GpuTexture* LotAssetCache::get_or_load_texture(GpuRenderer& gpu, const core::TgiKey& key) {
@@ -306,15 +323,29 @@ const GpuTexture* LotAssetCache::get_or_load_texture(GpuRenderer& gpu, const cor
     std::vector<uint8_t> raw;
     std::string err;
     if (client_resman_.read(key, raw, err)) {
-        assets::DdsHeader dh;
-        std::vector<uint8_t> rgba;
-        if (assets::decode_dds_rgba(raw, dh, rgba, err)) {
-            bool has_alpha = false;
-            for (size_t p = 3; p < rgba.size(); p += 4) {
-                if (rgba[p] < 128) { has_alpha = true; break; }
+        if (key.type == assets::kResourceTypeRle2) {
+            assets::Rle2Header rh;
+            std::vector<uint8_t> rgba;
+            if (assets::decode_rle2_rgba(raw, rh, rgba, err)) {
+                bool has_alpha = false;
+                for (size_t p = 3; p < rgba.size(); p += 4) {
+                    if (rgba[p] < 128) { has_alpha = true; break; }
+                }
+                if (!gpu.upload_rgba_texture(rh.width, rh.height, rgba.data(), has_alpha, gt, err)) {
+                    gt = {};
+                }
             }
-            if (!gpu.upload_rgba_texture(dh.width, dh.height, rgba.data(), has_alpha, gt, err)) {
-                gt = {};
+        } else {
+            assets::DdsHeader dh;
+            std::vector<uint8_t> rgba;
+            if (assets::decode_dds_rgba(raw, dh, rgba, err)) {
+                bool has_alpha = false;
+                for (size_t p = 3; p < rgba.size(); p += 4) {
+                    if (rgba[p] < 128) { has_alpha = true; break; }
+                }
+                if (!gpu.upload_rgba_texture(dh.width, dh.height, rgba.data(), has_alpha, gt, err)) {
+                    gt = {};
+                }
             }
         }
     }

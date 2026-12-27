@@ -5,6 +5,7 @@
 // zero external shader compilation tools are required on macOS.
 
 #include "render/gpu_renderer.hpp"
+#include "embedded_shaders.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +15,7 @@ namespace opents4::render {
 
 namespace {
 
-// Uniform blocks uploaded via SDL_PushGPU*UniformData.
+// Uniform blocks uploaded via SDL_PushGPU*UniformData (must match shaders/scene.metal).
 struct VsUniforms {
     float mvp[16];
     float model[16];
@@ -22,121 +23,12 @@ struct VsUniforms {
 
 struct FsUniforms {
     float tint[4];
-    float light_dir[4]; // xyz = normalized light direction, w = double_sided (1/0)
-    float params[4];    // x = alpha_cutout (1/0), y = wireframe (1/0)
+    float light_dir[4]; // xyz = normalized sun direction, w = double_sided (1/0)
+    float params[4];    // x = alpha_cutout, y = wireframe, z = spec_power, w = spec_strength
+    float cam_pos[4];   // xyz = camera world position, w = fog_density
+    float sky_color[4]; // xyz = hemisphere sky ambient tint, w = exposure
+    float gnd_color[4]; // xyz = hemisphere ground bounce tint, w = unused
 };
-
-// Runtime-compiled Metal Shading Language (MSL) shaders.
-const char kMslShaderSource[] = R"(
-#include <metal_stdlib>
-using namespace metal;
-
-struct VsIn {
-    float3 pos    [[attribute(0)]];
-    float3 normal [[attribute(1)]];
-    float2 uv     [[attribute(2)]];
-};
-
-struct VsOut {
-    float4 position [[position]];
-    float3 world_n;
-    float2 uv;
-};
-
-struct VsUniforms {
-    float4x4 mvp;
-    float4x4 model;
-};
-
-struct FsUniforms {
-    float4 tint;
-    float4 light_dir;
-    float4 params;
-};
-
-vertex VsOut vs_main(VsIn in [[stage_in]], constant VsUniforms& u [[buffer(0)]]) {
-    VsOut out;
-    out.position = u.mvp * float4(in.pos, 1.0);
-    float3x3 nmat = float3x3(u.model[0].xyz, u.model[1].xyz, u.model[2].xyz);
-    out.world_n = normalize(nmat * in.normal);
-    out.uv = in.uv;
-    return out;
-}
-
-fragment float4 fs_main(
-    VsOut in [[stage_in]],
-    constant FsUniforms& u [[buffer(0)]],
-    texture2d<float> tex [[texture(0)]],
-    sampler samp [[sampler(0)]]
-) {
-    if (u.params.y > 0.5) {
-        return u.tint;
-    }
-    float4 c = tex.sample(samp, in.uv) * u.tint;
-    if (u.params.x > 0.5 && c.a < 0.5) {
-        discard_fragment();
-    }
-    float3 n = normalize(in.world_n);
-    float3 l = normalize(u.light_dir.xyz);
-    float ndl = dot(n, l);
-    if (u.light_dir.w > 0.5) {
-        ndl = abs(ndl);
-    } else {
-        ndl = max(ndl, 0.0);
-    }
-    float lit = clamp(0.36 + 0.64 * ndl, 0.0, 1.0);
-    return float4(c.rgb * lit, 1.0);
-}
-
-struct UiIn {
-    float2 pos   [[attribute(0)]];
-    float4 color [[attribute(1)]];
-};
-
-struct UiOut {
-    float4 position [[position]];
-    float4 color;
-};
-
-vertex UiOut ui_vs_main(UiIn in [[stage_in]]) {
-    UiOut out;
-    out.position = float4(in.pos, 0.0, 1.0);
-    out.color = in.color;
-    return out;
-}
-
-fragment float4 ui_fs_main(UiOut in [[stage_in]]) {
-    return in.color;
-}
-
-struct SpriteIn {
-    float2 pos   [[attribute(0)]];
-    float2 uv    [[attribute(1)]];
-    float4 tint  [[attribute(2)]];
-};
-
-struct SpriteOut {
-    float4 position [[position]];
-    float2 uv;
-    float4 tint;
-};
-
-vertex SpriteOut sprite_vs_main(SpriteIn in [[stage_in]]) {
-    SpriteOut out;
-    out.position = float4(in.pos, 0.0, 1.0);
-    out.uv = in.uv;
-    out.tint = in.tint;
-    return out;
-}
-
-fragment float4 sprite_fs_main(
-    SpriteOut in [[stage_in]],
-    texture2d<float> tex [[texture(0)]],
-    sampler samp [[sampler(0)]]
-) {
-    return tex.sample(samp, in.uv) * in.tint;
-}
-)";
 
 // Column-major 4x4 matrix multiply: out = a * b.
 void mat4_mul(const float a[16], const float b[16], float out[16]) noexcept {
@@ -323,8 +215,8 @@ bool GpuRenderer::init(SDL_Window* window, std::string& error) {
 
 bool GpuRenderer::create_pipelines(SDL_GPUTextureFormat color_format, std::string& error) {
     SDL_GPUShaderCreateInfo vs_info{};
-    vs_info.code = reinterpret_cast<const Uint8*>(kMslShaderSource);
-    vs_info.code_size = std::strlen(kMslShaderSource);
+    vs_info.code = reinterpret_cast<const Uint8*>(kSceneMslSource);
+    vs_info.code_size = std::strlen(kSceneMslSource);
     vs_info.entrypoint = "vs_main";
     vs_info.format = SDL_GPU_SHADERFORMAT_MSL;
     vs_info.stage = SDL_GPU_SHADERSTAGE_VERTEX;
@@ -336,8 +228,8 @@ bool GpuRenderer::create_pipelines(SDL_GPUTextureFormat color_format, std::strin
     }
 
     SDL_GPUShaderCreateInfo fs_info{};
-    fs_info.code = reinterpret_cast<const Uint8*>(kMslShaderSource);
-    fs_info.code_size = std::strlen(kMslShaderSource);
+    fs_info.code = reinterpret_cast<const Uint8*>(kSceneMslSource);
+    fs_info.code_size = std::strlen(kSceneMslSource);
     fs_info.entrypoint = "fs_main";
     fs_info.format = SDL_GPU_SHADERFORMAT_MSL;
     fs_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
@@ -399,16 +291,16 @@ bool GpuRenderer::create_pipelines(SDL_GPUTextureFormat color_format, std::strin
 
     // Create alpha-blended 2D screen-space UI overlay pipeline.
     SDL_GPUShaderCreateInfo uvs_info{};
-    uvs_info.code = reinterpret_cast<const Uint8*>(kMslShaderSource);
-    uvs_info.code_size = std::strlen(kMslShaderSource);
+    uvs_info.code = reinterpret_cast<const Uint8*>(kUiMslSource);
+    uvs_info.code_size = std::strlen(kUiMslSource);
     uvs_info.entrypoint = "ui_vs_main";
     uvs_info.format = SDL_GPU_SHADERFORMAT_MSL;
     uvs_info.stage = SDL_GPU_SHADERSTAGE_VERTEX;
     SDL_GPUShader* uvs = SDL_CreateGPUShader(device_, &uvs_info);
 
     SDL_GPUShaderCreateInfo ufs_info{};
-    ufs_info.code = reinterpret_cast<const Uint8*>(kMslShaderSource);
-    ufs_info.code_size = std::strlen(kMslShaderSource);
+    ufs_info.code = reinterpret_cast<const Uint8*>(kUiMslSource);
+    ufs_info.code_size = std::strlen(kUiMslSource);
     ufs_info.entrypoint = "ui_fs_main";
     ufs_info.format = SDL_GPU_SHADERFORMAT_MSL;
     ufs_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
@@ -456,16 +348,16 @@ bool GpuRenderer::create_pipelines(SDL_GPUTextureFormat color_format, std::strin
 
     // Create alpha-blended textured 2D UI sprite pipeline (real UI.package DDS atlases).
     SDL_GPUShaderCreateInfo svs_info{};
-    svs_info.code = reinterpret_cast<const Uint8*>(kMslShaderSource);
-    svs_info.code_size = std::strlen(kMslShaderSource);
+    svs_info.code = reinterpret_cast<const Uint8*>(kUiMslSource);
+    svs_info.code_size = std::strlen(kUiMslSource);
     svs_info.entrypoint = "sprite_vs_main";
     svs_info.format = SDL_GPU_SHADERFORMAT_MSL;
     svs_info.stage = SDL_GPU_SHADERSTAGE_VERTEX;
     SDL_GPUShader* svs = SDL_CreateGPUShader(device_, &svs_info);
 
     SDL_GPUShaderCreateInfo sfs_info{};
-    sfs_info.code = reinterpret_cast<const Uint8*>(kMslShaderSource);
-    sfs_info.code_size = std::strlen(kMslShaderSource);
+    sfs_info.code = reinterpret_cast<const Uint8*>(kUiMslSource);
+    sfs_info.code_size = std::strlen(kUiMslSource);
     sfs_info.entrypoint = "sprite_fs_main";
     sfs_info.format = SDL_GPU_SHADERFORMAT_MSL;
     sfs_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
@@ -785,6 +677,7 @@ void GpuRenderer::render_frame(
         mat4_mul(vp, dc.model, vu.mvp);
         SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
 
+        const core::Vec3 eye = cam.eye_position();
         FsUniforms fu{};
         std::memcpy(fu.tint, dc.tint, sizeof(fu.tint));
         fu.light_dir[0] = light_dir[0];
@@ -793,6 +686,20 @@ void GpuRenderer::render_frame(
         fu.light_dir[3] = dc.double_sided ? 1.0f : 0.0f;
         fu.params[0] = dc.alpha_cutout ? 1.0f : 0.0f;
         fu.params[1] = dc.wireframe ? 1.0f : 0.0f;
+        fu.params[2] = 28.0f;  // Blinn-Phong specular exponent
+        fu.params[3] = 0.16f;  // Specular strength
+        fu.cam_pos[0] = eye.x;
+        fu.cam_pos[1] = eye.y;
+        fu.cam_pos[2] = eye.z;
+        fu.cam_pos[3] = 0.0025f; // Gentle atmospheric horizon fog
+        fu.sky_color[0] = 0.34f;
+        fu.sky_color[1] = 0.42f;
+        fu.sky_color[2] = 0.52f;
+        fu.sky_color[3] = 1.08f; // Exposure boost before ACES-lite curve
+        fu.gnd_color[0] = 0.24f;
+        fu.gnd_color[1] = 0.22f;
+        fu.gnd_color[2] = 0.18f;
+        fu.gnd_color[3] = 0.0f;
         SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
 
         SDL_GPUBufferBinding vbind{dc.mesh->vbuf, 0};

@@ -47,6 +47,7 @@ add_library(opents4_assets STATIC
     src/assets/resource_cfg.cpp
     src/assets/resourceman.cpp
     src/assets/rig.cpp
+    src/assets/rle.cpp
     src/assets/stbl.cpp
 )
 target_include_directories(opents4_assets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -167,13 +168,27 @@ find_package(SDL3 QUIET)
 if(SDL3_FOUND)
     target_compile_definitions(opents4_audio PRIVATE OPENTS4_WITH_SDL3_AUDIO)
     target_link_libraries(opents4_audio PRIVATE SDL3::SDL3)
+    # Generate embedded MSL header from shaders/*.metal as single source of truth.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene.metal
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui.metal
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/embedded_shaders.hpp.in
+    )
+    file(READ ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene.metal OPENTS4_SCENE_MSL)
+    file(READ ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ui.metal OPENTS4_UI_MSL)
+    configure_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/embedded_shaders.hpp.in
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_shaders.hpp
+        @ONLY
+    )
+
     # Hardware-accelerated SDL_GPU (Metal) renderer library shared by viewers.
     add_library(opents4_gpu STATIC
         src/render/gpu_renderer.cpp
         src/render/lot_asset_cache.cpp
         src/render/ui_overlay.cpp
     )
-    target_include_directories(opents4_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_include_directories(opents4_gpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
     target_link_libraries(opents4_gpu PUBLIC opents4_render opents4_assets opents4_core SDL3::SDL3 PRIVATE opents4_warnings)
 
     add_executable(opents4_viewer

@@ -4,6 +4,7 @@
 
 #include "assets/casp.hpp"
 #include "assets/geom.hpp"
+#include "assets/rle.hpp"
 
 namespace opents4::assets {
 
@@ -80,6 +81,8 @@ bool decode_casp(
         out.tgi_table.push_back(k);
         if (type == kResourceTypeGeom) {
             out.geom_refs.push_back(k);
+        } else if (type == kResourceTypeRle2) {
+            out.rle2_refs.push_back(k);
         }
         cur += 16;
     }

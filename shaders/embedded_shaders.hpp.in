@@ -1,0 +1,16 @@
+// Auto-generated from shaders/scene.metal and shaders/ui.metal by CMake.
+// Edit the .metal files directly rather than this generated header.
+
+#pragma once
+
+namespace opents4::render {
+
+inline constexpr const char kSceneMslSource[] = R"OPENTS4_MSL(
+@OPENTS4_SCENE_MSL@
+)OPENTS4_MSL";
+
+inline constexpr const char kUiMslSource[] = R"OPENTS4_MSL(
+@OPENTS4_UI_MSL@
+)OPENTS4_MSL";
+
+} // namespace opents4::render

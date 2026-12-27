@@ -26,6 +26,12 @@ struct CachedSubmesh {
     bool alpha_cutout = false;
 };
 
+struct CachedCaspPart {
+    GpuMesh mesh{};
+    const GpuTexture* texture = nullptr; // Owned by LotAssetCache::tex_cache_
+    bool alpha_cutout = false;
+};
+
 struct CachedObjectModel {
     bool resolved = false;
     std::string name;
@@ -56,7 +62,10 @@ public:
     // Load a real full-body CASP -> GEOM Sim mesh from mounted Client archives.
     [[nodiscard]] bool load_sim_body_geom(GpuRenderer& gpu);
 
-    // Lazily decode & cache a single Sim CASP part ID -> LOD0 GEOM GPU mesh.
+    // Lazily decode & cache a single Sim CASP part ID -> LOD0 GEOM + RLE2 texture.
+    [[nodiscard]] const CachedCaspPart* get_or_load_casp_part(GpuRenderer& gpu, uint64_t casp_id);
+
+    // Convenience wrapper returning just the cached GPU mesh for a CASP part ID.
     [[nodiscard]] const GpuMesh* get_or_load_casp_geom(GpuRenderer& gpu, uint64_t casp_id);
 
     // Look up or lazily decode+upload a placed object definition GUID.
@@ -88,7 +97,7 @@ private:
 
     std::unordered_map<uint64_t, CachedObjectModel> model_cache_;
     std::unordered_map<uint64_t, GpuTexture> tex_cache_; // keyed by folded TGI hash
-    std::unordered_map<uint64_t, GpuMesh> casp_geom_cache_; // keyed by CASP instance ID
+    std::unordered_map<uint64_t, CachedCaspPart> casp_part_cache_; // keyed by CASP instance ID
 
     GpuMesh fallback_cube_{};
     GpuMesh sim_body_{};

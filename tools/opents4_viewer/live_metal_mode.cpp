@@ -374,13 +374,20 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
 
                 bool drew_parts = false;
                 for (uint64_t part_id : sim.casp_parts) {
-                    const render::GpuMesh* pm = cache.get_or_load_casp_geom(gpu, part_id);
-                    if (!pm) continue;
+                    const render::CachedCaspPart* part = cache.get_or_load_casp_part(gpu, part_id);
+                    if (!part) continue;
                     render::GpuDrawCall sdc{};
-                    sdc.mesh = pm;
+                    sdc.mesh = &part->mesh;
+                    sdc.texture = part->texture;
+                    sdc.alpha_cutout = part->alpha_cutout;
                     render::make_trs_matrix(sim.x, sim.y, sim.z, 0, 0, 0, 1, 1.0f, sdc.model);
-                    if (is_sel) { sdc.tint[0] = 0.95f; sdc.tint[1] = 0.72f; sdc.tint[2] = 0.86f; }
-                    else        { sdc.tint[0] = 0.84f; sdc.tint[1] = 0.74f; sdc.tint[2] = 0.66f; }
+                    if (part->texture) {
+                        sdc.tint[0] = 1.0f; sdc.tint[1] = 1.0f; sdc.tint[2] = 1.0f;
+                    } else if (is_sel) {
+                        sdc.tint[0] = 0.95f; sdc.tint[1] = 0.72f; sdc.tint[2] = 0.86f;
+                    } else {
+                        sdc.tint[0] = 0.84f; sdc.tint[1] = 0.74f; sdc.tint[2] = 0.66f;
+                    }
                     sdc.tint[3] = 1.0f;
                     sdc.double_sided = true;
                     draws.push_back(sdc);
