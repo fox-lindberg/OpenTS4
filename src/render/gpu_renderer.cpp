@@ -204,6 +204,17 @@ bool GpuRenderer::init(SDL_Window* window, std::string& error) {
         shutdown();
         return false;
     }
+    const uint8_t flat_n[4] = {128, 128, 255, 255};
+    if (!upload_rgba_texture(1, 1, flat_n, false, flat_normal_tex_, error)) {
+        shutdown();
+        return false;
+    }
+    // Neutral fallback specular: r=strength mask (1.0), g=gloss (~0.35).
+    const uint8_t def_spec[4] = {255, 90, 0, 255};
+    if (!upload_rgba_texture(1, 1, def_spec, false, default_spec_tex_, error)) {
+        shutdown();
+        return false;
+    }
 
     const SDL_GPUTextureFormat color_fmt = SDL_GetGPUSwapchainTextureFormat(device_, window_);
     if (!create_pipelines(color_fmt, error)) {
@@ -233,7 +244,7 @@ bool GpuRenderer::create_pipelines(SDL_GPUTextureFormat color_format, std::strin
     fs_info.entrypoint = "fs_main";
     fs_info.format = SDL_GPU_SHADERFORMAT_MSL;
     fs_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-    fs_info.num_samplers = 1;
+    fs_info.num_samplers = 3;
     fs_info.num_uniform_buffers = 1;
     SDL_GPUShader* fs = SDL_CreateGPUShader(device_, &fs_info);
     if (!fs) {
@@ -410,6 +421,8 @@ void GpuRenderer::shutdown() noexcept {
     if (!device_) return;
     SDL_WaitForGPUIdle(device_);
     destroy_texture(white_tex_);
+    destroy_texture(flat_normal_tex_);
+    destroy_texture(default_spec_tex_);
     if (pipe_solid_2s_)   { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_solid_2s_); pipe_solid_2s_ = nullptr; }
     if (pipe_solid_cull_) { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_solid_cull_); pipe_solid_cull_ = nullptr; }
     if (pipe_wire_)       { SDL_ReleaseGPUGraphicsPipeline(device_, pipe_wire_); pipe_wire_ = nullptr; }
@@ -699,7 +712,7 @@ void GpuRenderer::render_frame(
         fu.gnd_color[0] = 0.24f;
         fu.gnd_color[1] = 0.22f;
         fu.gnd_color[2] = 0.18f;
-        fu.gnd_color[3] = 0.0f;
+        fu.gnd_color[3] = (dc.normal_texture && dc.normal_texture->tex) ? 1.0f : 0.0f;
         SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
 
         SDL_GPUBufferBinding vbind{dc.mesh->vbuf, 0};
@@ -708,8 +721,14 @@ void GpuRenderer::render_frame(
         SDL_BindGPUIndexBuffer(pass, &ibind, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
         const GpuTexture* tex = (dc.texture && dc.texture->tex) ? dc.texture : &white_tex_;
-        SDL_GPUTextureSamplerBinding tbind{tex->tex, sampler_};
-        SDL_BindGPUFragmentSamplers(pass, 0, &tbind, 1);
+        const GpuTexture* ntex = (dc.normal_texture && dc.normal_texture->tex) ? dc.normal_texture : &flat_normal_tex_;
+        const GpuTexture* stex = (dc.specular_texture && dc.specular_texture->tex) ? dc.specular_texture : &default_spec_tex_;
+        const SDL_GPUTextureSamplerBinding tbinds[3] = {
+            {tex->tex, sampler_},
+            {ntex->tex, sampler_},
+            {stex->tex, sampler_},
+        };
+        SDL_BindGPUFragmentSamplers(pass, 0, tbinds, 3);
 
         SDL_DrawGPUIndexedPrimitives(pass, dc.mesh->index_count, 1, 0, 0, 0);
     }

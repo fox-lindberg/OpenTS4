@@ -350,6 +350,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                         render::GpuDrawCall dc{};
                         dc.mesh = &sm.mesh;
                         dc.texture = sm.texture;
+                        dc.normal_texture = sm.normal_texture;
+                        dc.specular_texture = sm.specular_texture;
                         std::copy(trs, trs + 16, dc.model);
                         dc.tint[0] = sm.tint.x; dc.tint[1] = sm.tint.y; dc.tint[2] = sm.tint.z; dc.tint[3] = 1.0f;
                         dc.alpha_cutout = sm.alpha_cutout;

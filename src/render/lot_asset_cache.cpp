@@ -416,6 +416,12 @@ const CachedObjectModel& LotAssetCache::get_or_load(GpuRenderer& gpu, uint64_t d
                         cs.alpha_cutout = tex->has_alpha_cutout;
                     }
                 }
+                if (md.has_normal_map) {
+                    cs.normal_texture = get_or_load_texture(gpu, md.normal_key);
+                }
+                if (md.has_specular_map) {
+                    cs.specular_texture = get_or_load_texture(gpu, md.specular_key);
+                }
             }
         }
         model.submeshes.push_back(std::move(cs));

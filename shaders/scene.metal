@@ -52,10 +52,30 @@ vertex VsOut vs_main(VsIn in [[stage_in]], constant VsUniforms& u [[buffer(0)]])
     return out;
 }
 
+// Perturb the interpolated surface normal using a tangent-space normal map
+// and screen-space derivatives (no tangent vertex attribute required).
+float3 perturb_normal(float3 n, float3 world_pos, float2 uv, float3 map_n, float strength) {
+    float3 q0 = dfdx(world_pos);
+    float3 q1 = dfdy(world_pos);
+    float2 st0 = dfdx(uv);
+    float2 st1 = dfdy(uv);
+    float det = st0.x * st1.y - st1.x * st0.y;
+    if (abs(det) < 1e-8) {
+        return n;
+    }
+    float3 t = normalize((q0 * st1.y - q1 * st0.y) / det);
+    float3 b = normalize(cross(n, t));
+    t = normalize(cross(b, n));
+    float3 ts = normalize(float3(map_n.xy * strength, max(map_n.z, 0.05)));
+    return normalize(t * ts.x + b * ts.y + n * ts.z);
+}
+
 fragment float4 fs_main(
     VsOut in [[stage_in]],
     constant FsUniforms& u [[buffer(0)]],
-    texture2d<float> tex [[texture(0)]],
+    texture2d<float> tex      [[texture(0)]],
+    texture2d<float> norm_tex [[texture(1)]],
+    texture2d<float> spec_tex [[texture(2)]],
     sampler samp [[sampler(0)]]
 ) {
     // Wireframe / debug solid pass bypasses lighting and textures.
@@ -78,6 +98,12 @@ fragment float4 fs_main(
         n = -n;
     }
 
+    // Apply tangent-space normal map (fallback 1x1 texture is neutral (0,0,1)).
+    float3 raw_n = norm_tex.sample(samp, in.uv).xyz * 2.0 - 1.0;
+    if (u.gnd_color.w > 0.5) {
+        n = perturb_normal(n, in.world_pos, in.uv, raw_n, 0.85);
+    }
+
     // 1. Hemisphere ambient: blends warm sky bounce (+Y) with soft ground bounce (-Y).
     float hemi = n.y * 0.5 + 0.5;
     float3 ambient = mix(u.gnd_color.rgb, u.sky_color.rgb, hemi);
@@ -93,11 +119,14 @@ fragment float4 fs_main(
     float fill_ndl = saturate(dot(n, fill_dir));
     float3 fill = float3(0.55, 0.68, 0.88) * fill_ndl * 0.16;
 
-    // 4. View-dependent Blinn-Phong specular highlight.
+    // 4. View-dependent Blinn-Phong specular highlight driven by optional specular map.
+    float4 spec_sample = spec_tex.sample(samp, in.uv);
+    float spec_mask = spec_sample.r;
     float spec_power = (u.params.z > 1.0) ? u.params.z : 24.0;
+    spec_power = mix(12.0, 64.0, spec_sample.g);
     float spec_strength = (u.params.w > 0.0) ? u.params.w : 0.14;
     float3 h = normalize(sun_dir + v);
-    float spec = pow(saturate(dot(n, h)), spec_power) * saturate(raw_ndl * 3.0) * spec_strength;
+    float spec = pow(saturate(dot(n, h)), spec_power) * saturate(raw_ndl * 3.0) * spec_strength * spec_mask;
 
     // 5. Subtle Fresnel rim light for clean Sims 4 silhouette separation.
     float fresnel = pow(1.0 - saturate(dot(n, v)), 3.5);

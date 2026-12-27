@@ -37,6 +37,10 @@ struct DecodedMatd {
     bool has_diffuse_map = false;
     core::TgiKey diffuse_key{};
     uint32_t diffuse_ref_index = 0;
+    bool has_normal_map = false;
+    core::TgiKey normal_key{};
+    bool has_specular_map = false;
+    core::TgiKey specular_key{};
     bool has_diffuse_color = false;
     core::Vec3 diffuse_color{1.0f, 1.0f, 1.0f};
     std::vector<MatdField> fields;

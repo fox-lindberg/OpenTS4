@@ -42,7 +42,9 @@ struct GpuTexture {
 
 struct GpuDrawCall {
     const GpuMesh* mesh = nullptr;
-    const GpuTexture* texture = nullptr; // nullptr falls back to 1x1 white texture
+    const GpuTexture* texture = nullptr;          // nullptr falls back to 1x1 white texture
+    const GpuTexture* normal_texture = nullptr;   // nullptr falls back to 1x1 flat normal
+    const GpuTexture* specular_texture = nullptr; // nullptr falls back to 1x1 default spec
     float model[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,
         0.0f, 1.0f, 0.0f, 0.0f,
@@ -144,6 +146,8 @@ private:
 
     SDL_GPUSampler* sampler_ = nullptr;
     GpuTexture white_tex_{};
+    GpuTexture flat_normal_tex_{};
+    GpuTexture default_spec_tex_{};
 
     SDL_GPUGraphicsPipeline* pipe_solid_2s_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_solid_cull_ = nullptr;

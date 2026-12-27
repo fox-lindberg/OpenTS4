@@ -29,6 +29,34 @@ inline float read_f32_le(const uint8_t* ptr) noexcept {
     return v;
 }
 
+inline bool resolve_matd_tex_key(
+    std::span<const uint8_t> chunk,
+    const std::vector<core::TgiKey>& rcol_external_refs,
+    const MatdField& f,
+    size_t data_pos,
+    core::TgiKey& out_key,
+    uint32_t* out_ref_idx = nullptr
+) noexcept {
+    if (f.data_type == 4 && f.count >= 4 && data_pos + 16 <= chunk.size()) {
+        // Inline ITG resource key (instance u64, type u32, group u32).
+        const uint64_t inst = read_u64_le(chunk.data() + data_pos);
+        const uint32_t type = read_u32_le(chunk.data() + data_pos + 8);
+        const uint32_t group = read_u32_le(chunk.data() + data_pos + 12);
+        if (inst != 0) {
+            out_key = {type, group, inst};
+            return true;
+        }
+    } else if (f.count >= 1 && data_pos + 4 <= chunk.size()) {
+        const uint32_t idx = read_u32_le(chunk.data() + data_pos);
+        if (out_ref_idx) *out_ref_idx = idx;
+        if (idx < rcol_external_refs.size() && rcol_external_refs[idx].instance != 0) {
+            out_key = rcol_external_refs[idx];
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 bool decode_matd_chunk(
@@ -79,22 +107,16 @@ bool decode_matd_chunk(
 
         const size_t data_pos = mtrl_off + f.offset;
         if (f.name_hash == kMatdDiffuseMapHash) {
-            if (f.data_type == 4 && f.count >= 4 && data_pos + 16 <= chunk.size()) {
-                // Inline ITG resource key (instance u64, type u32, group u32).
-                const uint64_t inst = read_u64_le(chunk.data() + data_pos);
-                const uint32_t type = read_u32_le(chunk.data() + data_pos + 8);
-                const uint32_t group = read_u32_le(chunk.data() + data_pos + 12);
-                if (inst != 0) {
-                    out.diffuse_key = {type, group, inst};
-                    out.has_diffuse_map = true;
-                }
-            } else if (f.count >= 1 && data_pos + 4 <= chunk.size()) {
-                const uint32_t idx = read_u32_le(chunk.data() + data_pos);
-                out.diffuse_ref_index = idx;
-                if (idx < rcol_external_refs.size() && rcol_external_refs[idx].instance != 0) {
-                    out.diffuse_key = rcol_external_refs[idx];
-                    out.has_diffuse_map = true;
-                }
+            if (resolve_matd_tex_key(chunk, rcol_external_refs, f, data_pos, out.diffuse_key, &out.diffuse_ref_index)) {
+                out.has_diffuse_map = true;
+            }
+        } else if (f.name_hash == kMatdNormalMapHash) {
+            if (resolve_matd_tex_key(chunk, rcol_external_refs, f, data_pos, out.normal_key)) {
+                out.has_normal_map = true;
+            }
+        } else if (f.name_hash == kMatdSpecularMapHash) {
+            if (resolve_matd_tex_key(chunk, rcol_external_refs, f, data_pos, out.specular_key)) {
+                out.has_specular_map = true;
             }
         } else if (f.name_hash == kMatdDiffuseHash && f.data_type == 1 && f.count >= 3 &&
                    data_pos + 12 <= chunk.size()) {

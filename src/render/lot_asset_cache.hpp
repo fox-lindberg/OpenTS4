@@ -21,7 +21,9 @@ namespace opents4::render {
 
 struct CachedSubmesh {
     GpuMesh mesh{};
-    const GpuTexture* texture = nullptr; // Owned by LotAssetCache::tex_cache_
+    const GpuTexture* texture = nullptr;          // Owned by LotAssetCache::tex_cache_
+    const GpuTexture* normal_texture = nullptr;   // Optional MATD normal map
+    const GpuTexture* specular_texture = nullptr; // Optional MATD specular map
     core::Vec3 tint{0.78f, 0.80f, 0.84f};
     bool alpha_cutout = false;
 };
