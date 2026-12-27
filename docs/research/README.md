@@ -9,6 +9,7 @@ This folder collects **publicly documented, community reverse-engineered *The Si
 - [ui_scaleform_gfx.md](ui_scaleform_gfx.md) — `UI.package`, Scaleform `GFX` v15, `DefineExternalImage2`, `DefineSubImage`, `DoABC2`
 - [lot_architecture_and_audio.md](lot_architecture_and_audio.md) — `LDNB v3`, `.blueprint`/`.bpi`, Build Mode resource types, `SNR`/`SNS`/`AUDT`/`EALayer3`
 - [maxis_official_talks.md](maxis_official_talks.md) — Official EA/Maxis GDC talks (SmartSim, Posture Graph, Concurrent Interactions, Lighting/Rooms)
+- [community_docs_and_repos.md](community_docs_and_repos.md) — EA 2014 CC Guide, `TDESC`, `Llama-Logic/Binary-Templates`, `s4tk`, `TS4-Unbox`, `how-the-sims-4-works`, `PRECOMP` shaders
 
 ## Master Resource Type ID Table (Verified + Community)
 
