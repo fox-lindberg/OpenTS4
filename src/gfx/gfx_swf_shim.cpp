@@ -134,6 +134,13 @@ std::vector<uint8_t> sanitize_define_sprite(std::span<const uint8_t> payload, ui
         const auto sub = payload.subspan(pos, len);
         if (is_invalid_scaleform_place3(tag, sub)) {
             ++stripped_out;
+        } else if ((tag == 26u || tag == 70u) && sub.size() > 16 &&
+                   std::search(sub.begin(), sub.end(),
+                               std::string_view("mcRetailOverlay").begin(),
+                               std::string_view("mcRetailOverlay").end()) != sub.end()) {
+            // Hide the design-time Retail overlay (#9,999,999) sitting over BuildBuySimoleonWallet
+            // on residential lots while keeping the parent WalletOverlay clip non-null.
+            ++stripped_out;
         } else {
             write_tag(out, tag, sub);
         }
