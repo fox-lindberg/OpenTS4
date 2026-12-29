@@ -72,8 +72,10 @@ target_link_libraries(opents4_protocol
 # Layer 2b: Clean-room Scaleform GFx v15 / SWF parser & UI.package bridge.
 add_library(opents4_gfx STATIC
     src/gfx/abc_parser.cpp
+    src/gfx/compacted_font.cpp
     src/gfx/gfx_movie.cpp
     src/gfx/gfx_sprite_atlas.cpp
+    src/gfx/gfx_swf_shim.cpp
     src/gfx/swf_stream.cpp
 )
 target_include_directories(opents4_gfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -199,7 +201,7 @@ if(SDL3_FOUND)
         tools/opents4_viewer/live_metal_mode.cpp
         tools/opents4_viewer/save_lot_loader.cpp
     )
-    target_link_libraries(opents4_viewer PRIVATE opents4_gpu opents4_audio opents4_assets opents4_render opents4_sim opents4_world opents4_protocol opents4_core SDL3::SDL3 opents4_warnings)
+    target_link_libraries(opents4_viewer PRIVATE opents4_gpu opents4_gfx opents4_audio opents4_assets opents4_render opents4_sim opents4_world opents4_protocol opents4_core SDL3::SDL3 opents4_warnings)
 
     add_executable(opents4_ui_viewer
         tools/opents4_ui_viewer/main.cpp

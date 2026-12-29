@@ -12,8 +12,11 @@
 #include "save_lot_loader.hpp"
 
 #include "assets/architecture.hpp"
+#include "assets/dbpf.hpp"
 #include "assets/dbpf_writer.hpp"
 #include "audio/audio_engine.hpp"
+#include "gfx/compacted_font.hpp"
+#include "gfx/gfx_swf_shim.hpp"
 #include "protocol/live_snapshot.hpp"
 #include "protocol/tcp_line_client.hpp"
 #include "render/camera.hpp"
@@ -393,6 +396,31 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                     std::cerr << "[OpenTS4] Archive mount warning: " << merr << '\n';
                 } else {
                     (void)cache.load_sim_body_geom(gpu);
+                    // Load shared font movie (I=0x5c7cb2846f0fca7a) and map 8 text fonts + Sims4 Symbols.
+                    assets::DbpfPackage uipkg;
+                    std::string uerr;
+                    if (!app_dir.empty() && uipkg.open(app_dir + "/Data/Client/UI.package", uerr)) {
+                        for (const auto& e : uipkg.entries()) {
+                            if (e.key.type == gfx::kResourceTypeGfxMovie &&
+                                e.key.instance == gfx::kSharedFontMovieInstance) {
+                                std::vector<uint8_t> fraw;
+                                std::vector<gfx::CompactedFontEntry> fonts;
+                                if (uipkg.read_entry(e, fraw, uerr) &&
+                                    gfx::parse_compacted_fonts(fraw, fonts, uerr)) {
+                                    size_t mapped = 0;
+                                    bool has_sym = false;
+                                    for (const auto& fe : fonts) {
+                                        if (fe.is_symbol_font) has_sym = true;
+                                        else if (!fe.substitute_ttf_path.empty()) ++mapped;
+                                    }
+                                    std::cout << "[OpenTS4 UI] Shared fonts: " << fonts.size()
+                                              << " parsed (" << mapped << " TTF substitutes, symbols="
+                                              << (has_sym ? "DefineFont3" : "missing") << ")\n";
+                                }
+                                break;
+                            }
+                        }
+                    }
                 }
                 archives_ready = true;
             }
@@ -423,9 +451,11 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 std::cout << "[OpenTS4 LDNB] Loaded zone=0x" << std::hex << loaded.zone_id << std::dec
                           << " " << static_cast<int>(loaded.width) << "x"
                           << static_cast<int>(loaded.depth) << "x" << static_cast<int>(loaded.num_levels)
-                          << " floors=" << lot_arch.floors.size()
-                          << " walls=" << lot_arch.walls.size()
+                          << " floors=" << lot_arch.floors.size() << " (" << loaded.floor_tris << " tris)"
+                          << " walls=" << lot_arch.walls.size() << " (" << loaded.wall_tris << " tris)"
                           << " objects=" << live_snap.lot_objects.size()
+                          << " obj_bounds=[" << loaded.obj_min_x << ".." << loaded.obj_max_x
+                          << ", " << loaded.obj_min_z << ".." << loaded.obj_max_z << "]"
                           << " elev_ok=" << loaded.elev_valid
                           << " elev_nan=" << loaded.elev_nan << '\n';
                 game_state = GameState::InLot;

@@ -94,16 +94,21 @@ void build_hud_overlay(
         draw_btn(ui, state, 32.0f, 326.0f, 290.0f, 44.0f, "options", "GAME OPTIONS", 0.18f, 0.24f, 0.36f);
         draw_btn(ui, state, 32.0f, 384.0f, 290.0f, 44.0f, "exit", "EXIT GAME", 0.42f, 0.16f, 0.18f);
 
-        // Discovered local Slot_*.save selector list.
+        // Discovered local Slot_*.save selector list (capped above version footer).
         if (!state.saves.empty()) {
-            ui.text(32.0f, 452.0f, 1.7f, "SAVED GAMES", 0.72f, 0.84f, 0.96f, 0.95f);
-            const size_t max_show = std::min<size_t>(state.saves.size(), 6);
-            for (size_t i = 0; i < max_show; ++i) {
-                const bool sel = (i == state.selected_save_idx);
-                draw_btn(
-                    ui, state, 32.0f, 478.0f + static_cast<float>(i) * 42.0f, 296.0f, 36.0f,
-                    "load_save_" + std::to_string(i), state.saves[i].label,
-                    sel ? 0.16f : 0.12f, sel ? 0.48f : 0.20f, sel ? 0.32f : 0.32f, 0.95f, 1.35f);
+            const float list_top = 478.0f;
+            const float footer_safe_y = vh - 56.0f;
+            const int fit_rows = static_cast<int>((footer_safe_y - list_top) / 42.0f);
+            if (fit_rows > 0) {
+                ui.text(32.0f, 452.0f, 1.7f, "SAVED GAMES", 0.72f, 0.84f, 0.96f, 0.95f);
+                const size_t max_show = std::min<size_t>(state.saves.size(), static_cast<size_t>(fit_rows));
+                for (size_t i = 0; i < max_show; ++i) {
+                    const bool sel = (i == state.selected_save_idx);
+                    draw_btn(
+                        ui, state, 32.0f, list_top + static_cast<float>(i) * 42.0f, 296.0f, 36.0f,
+                        "load_save_" + std::to_string(i), state.saves[i].label,
+                        sel ? 0.16f : 0.12f, sel ? 0.48f : 0.20f, sel ? 0.32f : 0.32f, 0.95f, 1.35f);
+                }
             }
         }
 

@@ -106,6 +106,8 @@ LoadedSaveLot load_lot_from_save(const std::string& save_path, uint64_t target_z
     }
 
     const assets::DbpfEntry* exact_zone = nullptr;
+    const assets::DbpfEntry* best_walled = nullptr;
+    size_t best_wall_bytes = 0;
     const assets::DbpfEntry* best_zone = nullptr;
     for (const auto& e : spkg.entries()) {
         if (e.key.type != 0x00000006u) continue; // ZoneObjectData
@@ -116,8 +118,29 @@ LoadedSaveLot load_lot_from_save(const std::string& save_path, uint64_t target_z
         if (!best_zone || e.mem_size > best_zone->mem_size) {
             best_zone = &e;
         }
+        // When auto-picking a lot, prefer a populated zone that actually has WallGraph edges.
+        if (target_zone_id == 0 && e.mem_size >= 150000u) {
+            std::vector<uint8_t> cand_raw;
+            std::string cerr;
+            if (spkg.read_entry(e, cand_raw, cerr)) {
+                protocol::ProtoReader cr(cand_raw);
+                protocol::ProtoField cf;
+                while (cr.read_next(cf, cerr)) {
+                    if (cf.field_number != 2) continue;
+                    assets::LdnbArchive ld;
+                    if (assets::parse_ldnb(cf.bytes, ld, cerr)) {
+                        const auto* wg_sec = ld.find_section(assets::kLdnbKeyWallGraph);
+                        if (wg_sec && wg_sec->length > 200u && wg_sec->length > best_wall_bytes) {
+                            best_wall_bytes = wg_sec->length;
+                            best_walled = &e;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
     }
-    const assets::DbpfEntry* chosen = exact_zone ? exact_zone : best_zone;
+    const assets::DbpfEntry* chosen = exact_zone ? exact_zone : (best_walled ? best_walled : best_zone);
     if (!chosen) {
         out.error = "No ZoneObjectData (0x00000006) entries found in save";
         return out;
@@ -129,8 +152,18 @@ LoadedSaveLot load_lot_from_save(const std::string& save_path, uint64_t target_z
     }
     out.zone_id = chosen->key.instance;
 
-    // 1. Extract placed objects.
+    // 1. Extract placed objects and compute world bounds.
     parse_zone_objects(zraw, out.objects, out.center_x, out.center_z);
+    if (!out.objects.empty()) {
+        out.obj_min_x = out.obj_max_x = out.objects[0].x;
+        out.obj_min_z = out.obj_max_z = out.objects[0].z;
+        for (const auto& o : out.objects) {
+            if (o.x < out.obj_min_x) out.obj_min_x = o.x;
+            if (o.x > out.obj_max_x) out.obj_max_x = o.x;
+            if (o.z < out.obj_min_z) out.obj_min_z = o.z;
+            if (o.z > out.obj_max_z) out.obj_max_z = o.z;
+        }
+    }
 
     // 2. Extract and parse LDNB v3 architecture blob (field 2).
     std::vector<uint8_t> abytes;
@@ -173,6 +206,8 @@ LoadedSaveLot load_lot_from_save(const std::string& save_path, uint64_t target_z
                 has_fpl ? &fpl : nullptr,
                 has_wg ? &wg : nullptr,
                 out.architecture);
+            out.floor_tris = out.architecture.floors.size() * 2u;
+            out.wall_tris = out.architecture.walls.size() * 10u;
         }
     }
 

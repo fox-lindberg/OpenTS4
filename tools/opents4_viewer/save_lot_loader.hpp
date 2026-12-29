@@ -25,6 +25,10 @@ struct LoadedSaveLot {
     size_t pattern_count = 0;
     size_t elev_valid = 0;
     size_t elev_nan = 0;
+    size_t wall_tris = 0;
+    size_t floor_tris = 0;
+    float obj_min_x = 0.0f, obj_max_x = 0.0f;
+    float obj_min_z = 0.0f, obj_max_z = 0.0f;
     float center_x = 0.0f;
     float center_z = 0.0f;
     assets::LotArchitecture architecture;

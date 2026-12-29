@@ -8,7 +8,9 @@
 #include "assets/geom.hpp"
 #include "assets/ldnb.hpp"
 #include "assets/lrle.hpp"
+#include "gfx/compacted_font.hpp"
 #include "gfx/gfx_movie.hpp"
+#include "gfx/gfx_swf_shim.hpp"
 
 #include <cmath>
 
@@ -323,6 +325,61 @@ int run_gfx_world_tests() {
             casp.part_name != nm || casp.geom_refs.size() != 1 ||
             casp.geom_refs[0].instance != 0xAABBCCDDEEFF0011ULL) {
             std::cerr << "[FAIL] CASP decode_casp failed: " << err << '\n';
+            ++failures;
+        }
+    }
+
+    // 6. Synthetic GFX -> SWF shim, DefineCompactedFont (1005) -> DefineFont3 (75),
+    //    and ExternalInterface ui.* router (12 core + 11 QA no-ops).
+    {
+        std::vector<uint8_t> g;
+        g.insert(g.end(), {'G', 'F', 'X', 14});
+        push_u32(g, 0);
+        g.push_back(0x00); // 1-byte RECT
+        push_u16(g, 30 << 8);
+        push_u16(g, 1);
+
+        // Tag 1000: ExporterInfo (stripped)
+        push_u16(g, static_cast<uint16_t>((1000u << 6) | 2u));
+        g.insert(g.end(), {0, 0});
+
+        // Tag 1005: DefineCompactedFont ("Sims4 Symbols", font_id=7)
+        const std::string fname = "Sims4 Symbols";
+        const uint32_t flen = static_cast<uint32_t>(2 + fname.size() + 1 + 2);
+        push_u16(g, static_cast<uint16_t>((1005u << 6) | flen));
+        push_u16(g, 7);
+        g.insert(g.end(), fname.begin(), fname.end());
+        g.push_back(0);
+        g.insert(g.end(), {0xDE, 0xAD}); // dummy outline bytes
+
+        // Tag 0: End
+        push_u16(g, 0);
+        const uint32_t total = static_cast<uint32_t>(g.size());
+        std::memcpy(g.data() + 4, &total, 4);
+
+        std::vector<opents4::gfx::CompactedFontEntry> fonts;
+        std::vector<uint8_t> swf;
+        opents4::gfx::GfxShimStats stats;
+        std::string err;
+        if (!opents4::gfx::parse_compacted_fonts(g, fonts, err) ||
+            fonts.size() != 1 || !fonts[0].is_symbol_font ||
+            fonts[0].family_name != fname || fonts[0].outline_payload.size() != 2 ||
+            !opents4::gfx::rewrite_gfx_to_swf(g, swf, stats, err) ||
+            std::memcmp(swf.data(), "FWS", 3) != 0 ||
+            stats.exporter_info_stripped != 1 ||
+            stats.compacted_fonts_rewritten != 1) {
+            std::cerr << "[FAIL] GFX compacted font / SWF shim test failed: " << err << '\n';
+            ++failures;
+        }
+
+        opents4::gfx::ExternalInterfaceRouter router;
+        int handled = 0;
+        router.register_command("ui.dialog.respond", [&](const std::string&) { ++handled; });
+        if (opents4::gfx::ExternalInterfaceRouter::core_command_names().size() != 12 ||
+            !router.dispatch("ui.dialog.respond", "ok") || handled != 1 ||
+            !router.dispatch("ui.crashgame", "") ||
+            router.dispatch("ui.nonexistent_test", "")) {
+            std::cerr << "[FAIL] ExternalInterfaceRouter test failed\n";
             ++failures;
         }
     }
