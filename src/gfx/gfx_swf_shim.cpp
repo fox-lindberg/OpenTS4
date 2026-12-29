@@ -100,6 +100,48 @@ bool emit_define_bits_lossless2(
     return true;
 }
 
+// In Scaleform GFx, PlaceObject3 (tag 70) with hasClassName (flags2 & 0x08) may omit
+// both hasCharacter (flags1 & 0x02) and move (flags1 & 0x01). Ruffle's SWF parser
+// rejects that combination with "Invalid PlaceObject type". Rewrite such tags by
+// dropping invalid class-name-only PlaceObject3 records inside sprites and root.
+bool is_invalid_scaleform_place3(uint16_t tag_id, std::span<const uint8_t> payload) noexcept {
+    if (tag_id != 70u || payload.size() < 2) return false;
+    const uint8_t f1 = payload[0];
+    const uint8_t f2 = payload[1];
+    return (f2 & 0x08u) != 0 && (f1 & 0x03u) == 0;
+}
+
+std::vector<uint8_t> sanitize_define_sprite(std::span<const uint8_t> payload, uint32_t& stripped_out) {
+    if (payload.size() < 4) {
+        return std::vector<uint8_t>(payload.begin(), payload.end());
+    }
+    std::vector<uint8_t> out;
+    out.reserve(payload.size());
+    out.insert(out.end(), payload.begin(), payload.begin() + 4); // sprite_id + frame_count
+    size_t pos = 4;
+    while (pos + 2 <= payload.size()) {
+        const uint16_t th = read_u16_le(payload.data() + pos);
+        pos += 2;
+        const uint16_t tag = th >> 6;
+        uint32_t len = th & 0x3Fu;
+        if (len == 0x3Fu) {
+            if (pos + 4 > payload.size()) break;
+            len = read_u32_le(payload.data() + pos);
+            pos += 4;
+        }
+        if (pos + len > payload.size()) break;
+        const auto sub = payload.subspan(pos, len);
+        if (is_invalid_scaleform_place3(tag, sub)) {
+            ++stripped_out;
+        } else {
+            write_tag(out, tag, sub);
+        }
+        if (tag == 0) break;
+        pos += len;
+    }
+    return out;
+}
+
 } // namespace
 
 bool rewrite_gfx_to_swf(
@@ -223,6 +265,13 @@ bool rewrite_gfx_to_swf(
                 emit_define_bits_lossless2(swf_out, sub_id, it->second, x1, y1, x2, y2)) {
                 ++stats_out.sub_images_emitted;
             }
+        } else if (tag == 70u && is_invalid_scaleform_place3(tag, payload)) {
+            ++stats_out.tags_copied; // Dropped invalid Scaleform-only PlaceObject3
+        } else if (tag == 39u) { // DefineSprite -> sanitize nested PlaceObject3 sub-tags
+            uint32_t dummy = 0;
+            const auto clean = sanitize_define_sprite(payload, dummy);
+            write_tag(swf_out, tag, clean);
+            ++stats_out.tags_copied;
         } else {
             write_tag(swf_out, tag, payload);
             ++stats_out.tags_copied;
