@@ -257,7 +257,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         if (svc == "BBUIGetRegionBucksType" || svc == "GetActiveSim") {
             return gfx::EiValue::from_number(0.0);
         }
-        if (svc == "GetActiveHoliday") {
+        if (svc == "GetActiveHoliday" || svc == "GetSimPrimaryAspiration" ||
+            svc == "GetAspirationTrackStaticData") {
             return gfx::EiValue::null_val();
         }
         if (svc == "GetLocalOriginId") {
