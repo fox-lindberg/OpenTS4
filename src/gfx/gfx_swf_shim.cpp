@@ -3,6 +3,7 @@
 // Implementation of the clean-room .gfx -> SWF (FWS) shim and ExternalInterface router.
 
 #include "gfx/gfx_swf_shim.hpp"
+#include "gfx/abc_bootstrap.hpp"
 #include "gfx/compacted_font.hpp"
 
 #include <zlib.h>
@@ -181,6 +182,14 @@ bool rewrite_gfx_to_swf(
 
     std::unordered_map<uint16_t, CachedAtlas> atlases;
     bool injected_shared_fonts = false;
+    bool injected_olympus_bootstrap = false;
+
+    const auto contains_ascii = [](std::span<const uint8_t> hay, std::string_view needle) {
+        if (hay.size() < needle.size()) return false;
+        const auto* begin = reinterpret_cast<const char*>(hay.data());
+        const auto* end = begin + hay.size();
+        return std::search(begin, end, needle.begin(), needle.end()) != end;
+    };
 
     while (pos + 2 <= gfx_bytes.size()) {
         const uint16_t th = read_u16_le(gfx_bytes.data() + pos);
@@ -272,6 +281,20 @@ bool rewrite_gfx_to_swf(
             const auto clean = sanitize_define_sprite(payload, dummy);
             write_tag(swf_out, tag, clean);
             ++stats_out.tags_copied;
+        } else if (tag == 82u) { // DoABC2 -> copy, then inject eager static-delegate bootstrap
+            write_tag(swf_out, tag, payload);
+            ++stats_out.tags_copied;
+            if (!injected_olympus_bootstrap) {
+                const bool has_loc = contains_ascii(payload, "sGetLocalizedStringFunc");
+                const bool has_tags = contains_ascii(payload, "sGetTagForHashFunc");
+                if (has_loc || has_tags) {
+                    const auto boot = build_olympus_bootstrap_doabc2(has_loc, has_tags);
+                    if (!boot.empty()) {
+                        write_tag(swf_out, 82u, boot);
+                        injected_olympus_bootstrap = true;
+                    }
+                }
+            }
         } else {
             write_tag(swf_out, tag, payload);
             ++stats_out.tags_copied;

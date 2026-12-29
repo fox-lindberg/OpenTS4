@@ -73,6 +73,7 @@ target_link_libraries(opents4_protocol
 option(OPENTS4_ENABLE_RUFFLE "Link crates/opents4_ruffle staticlib if built" ON)
 
 add_library(opents4_gfx STATIC
+    src/gfx/abc_bootstrap.cpp
     src/gfx/abc_parser.cpp
     src/gfx/compacted_font.cpp
     src/gfx/gfx_movie.cpp
