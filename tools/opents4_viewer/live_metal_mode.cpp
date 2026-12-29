@@ -151,25 +151,62 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         if (!uipkg.open(app_dir + "/Data/Client/UI.package", uerr)) return false;
 
         // Resolve DefineExternalImage2 DDS atlases directly from UI.package.
+        // EA UI.package stores split YCoCg+Alpha in a pair of ATI2N DDS textures:
+        //   full-res (W x H):     ch0 = A,  ch1 = Y
+        //   half-res (W/2 x H/2): ch0 = Co, ch1 = Cg
         gfx::DdsAtlasResolver dds_resolver = [&](const std::string& filename, uint16_t ew, uint16_t eh,
                                                  std::vector<uint8_t>& rgba_out, uint32_t& out_w, uint32_t& out_h) -> bool {
             std::string stem = filename;
             if (auto dot = stem.rfind('.'); dot != std::string::npos) stem.resize(dot);
             const uint64_t h = core::fnv64(stem);
+            std::vector<uint8_t> ya_rgba, cc_rgba;
+            uint32_t yw = 0, yh = 0, cw = 0, ch = 0;
+            bool is_ati2 = false;
             for (const auto& de : uipkg.entries()) {
                 if (de.key.type != 0x00B2D882u || de.key.instance != h) continue;
-                std::vector<uint8_t> draw;
+                std::vector<uint8_t> draw, tmp;
                 assets::DdsHeader dh;
                 std::string derr;
-                if (uipkg.read_entry(de, draw, derr) &&
-                    assets::decode_dds_rgba(draw, dh, rgba_out, derr) &&
-                    (ew == 0 || eh == 0 || (dh.width == ew && dh.height == eh))) {
-                    out_w = dh.width;
-                    out_h = dh.height;
-                    return true;
+                if (!uipkg.read_entry(de, draw, derr) ||
+                    !assets::decode_dds_rgba(draw, dh, tmp, derr)) {
+                    continue;
+                }
+                if (dh.fourcc == "ATI2") is_ati2 = true;
+                if ((ew == 0 || eh == 0) || (dh.width == ew && dh.height == eh)) {
+                    ya_rgba = std::move(tmp);
+                    yw = dh.width;
+                    yh = dh.height;
+                } else if (dh.width == ew / 2 && dh.height == eh / 2) {
+                    cc_rgba = std::move(tmp);
+                    cw = dh.width;
+                    ch = dh.height;
                 }
             }
-            return false;
+            if (ya_rgba.empty()) return false;
+            if (is_ati2 && !cc_rgba.empty() && cw > 0 && ch > 0) {
+                rgba_out.resize(static_cast<size_t>(yw) * yh * 4u);
+                for (uint32_t y = 0; y < yh; ++y) {
+                    const uint32_t cy = std::min(y / 2, ch - 1);
+                    for (uint32_t x = 0; x < yw; ++x) {
+                        const uint32_t cx = std::min(x / 2, cw - 1);
+                        const size_t yi = (static_cast<size_t>(y) * yw + x) * 4u;
+                        const size_t ci = (static_cast<size_t>(cy) * cw + cx) * 4u;
+                        const float A  = ya_rgba[yi + 0] / 255.0f;
+                        const float Y  = ya_rgba[yi + 1] / 255.0f;
+                        const float Co = cc_rgba[ci + 0] / 255.0f - 0.5f;
+                        const float Cg = cc_rgba[ci + 1] / 255.0f - 0.5f;
+                        rgba_out[yi + 0] = static_cast<uint8_t>(std::clamp((Y + Co - Cg) * 255.0f, 0.0f, 255.0f));
+                        rgba_out[yi + 1] = static_cast<uint8_t>(std::clamp((Y + Cg)      * 255.0f, 0.0f, 255.0f));
+                        rgba_out[yi + 2] = static_cast<uint8_t>(std::clamp((Y - Co - Cg) * 255.0f, 0.0f, 255.0f));
+                        rgba_out[yi + 3] = static_cast<uint8_t>(std::clamp(A * 255.0f, 0.0f, 255.0f));
+                    }
+                }
+            } else {
+                rgba_out = std::move(ya_rgba);
+            }
+            out_w = yw;
+            out_h = yh;
+            return true;
         };
 
         for (const auto& e : uipkg.entries()) {
@@ -734,7 +771,6 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             ruffle_host.tick(static_cast<double>(dt) * 1000.0);
             if (ruffle_host.render_rgba(ruffle_rgba) && ruffle_rgba.size() >= 4) {
                 if (!ruffle_logged_stats) {
-                    ruffle_logged_stats = true;
                     const size_t n_px = ruffle_rgba.size() / 4u;
                     size_t non_trans = 0, non_white = 0;
                     for (size_t i = 0; i < n_px; ++i) {
@@ -742,9 +778,12 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                         if (p[3] > 0) ++non_trans;
                         if (!(p[0] == 255 && p[1] == 255 && p[2] == 255)) ++non_white;
                     }
-                    std::cout << "[OpenTS4 Ruffle] frame stats: non_transparent="
-                              << (100.0 * non_trans / n_px) << "% non_white="
-                              << (100.0 * non_white / n_px) << "%\n";
+                    if (non_trans > 0) {
+                        ruffle_logged_stats = true;
+                        std::cout << "[OpenTS4 Ruffle] frame stats: non_transparent="
+                                  << (100.0 * non_trans / n_px) << "% non_white="
+                                  << (100.0 * non_white / n_px) << "%\n";
+                    }
                 }
                 gpu.destroy_texture(ruffle_tex);
                 std::string terr;
