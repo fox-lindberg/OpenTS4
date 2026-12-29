@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use ruffle_common::duration::FloatDuration;
 use ruffle_core::backend::locale::DeterministicLocaleBackend;
+use ruffle_core::backend::log::LogBackend;
 use ruffle_core::context::UpdateContext;
 use ruffle_core::events::{KeyCode, KeyDescriptor, LogicalKey, MouseButton, PlayerEvent};
 use ruffle_core::external::{ExternalInterfaceProvider, Value};
@@ -26,6 +27,16 @@ use ruffle_render_wgpu::wgpu;
 /// Callback invoked whenever AS3 executes `ExternalInterface.call(name, ...)`.
 pub type ExternalCallFn =
     Option<extern "C" fn(userdata: *mut c_void, name: *const c_char, args: *const c_char)>;
+
+struct StdoutLogBackend;
+impl LogBackend for StdoutLogBackend {
+    fn avm_trace(&self, message: &str) {
+        println!("[Ruffle TRACE] {message}");
+    }
+    fn avm_warning(&self, message: &str) {
+        println!("[Ruffle WARN] {message}");
+    }
+}
 
 struct BridgeExternalProvider {
     cb: ExternalCallFn,
@@ -133,16 +144,22 @@ pub extern "C" fn opents4_ruffle_load_swf(
     let player = PlayerBuilder::new()
         .with_renderer(renderer)
         .with_locale(DeterministicLocaleBackend::default())
+        .with_log(StdoutLogBackend)
         .with_external_interface(Box::new(BridgeExternalProvider {
             cb: host.ext_cb,
             userdata: host.ext_userdata,
         }))
         .with_movie(movie)
         .with_viewport_dimensions(host.width, host.height, 1.0)
-        .with_letterbox(ruffle_core::config::Letterbox::On)
+        .with_letterbox(ruffle_core::config::Letterbox::Off)
         .build();
-    // Keep movie active immediately so first frame renders without external play call.
-    player.lock().unwrap().set_is_playing(true);
+    // Transparent stage background (alpha = 0) so Metal 3D world shows through.
+    {
+        let mut p = player.lock().unwrap();
+        p.set_background_color(Some(ruffle_core::Color::from_rgba(0x0000_0000)));
+        p.set_is_playing(true);
+        let _ = p.preload(&mut ExecutionLimit::none());
+    }
     host.player = Some(player);
     true
 }
@@ -155,8 +172,8 @@ pub extern "C" fn opents4_ruffle_tick(host_ptr: *mut OpenTs4RuffleHost, dt_ms: f
     let host = unsafe { &mut *host_ptr };
     if let Some(player) = &host.player {
         let mut p = player.lock().unwrap();
+        p.set_background_color(Some(ruffle_core::Color::from_rgba(0x0000_0000)));
         p.tick(FloatDuration::from_millis(dt_ms));
-        let _ = p.preload(&mut ExecutionLimit::exhausted());
     }
 }
 

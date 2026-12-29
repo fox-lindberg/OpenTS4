@@ -5,11 +5,21 @@
 #include "gfx/gfx_swf_shim.hpp"
 #include "gfx/compacted_font.hpp"
 
+#include <zlib.h>
+
+#include <algorithm>
 #include <cstring>
+#include <unordered_map>
 
 namespace opents4::gfx {
 
 namespace {
+
+struct CachedAtlas {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    std::vector<uint8_t> rgba;
+};
 
 inline uint16_t read_u16_le(const uint8_t* p) noexcept {
     return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
@@ -40,13 +50,65 @@ void write_tag(std::vector<uint8_t>& out, uint16_t tag_id, std::span<const uint8
     out.insert(out.end(), payload.begin(), payload.end());
 }
 
+// Crop an RGBA8 sub-rect and encode as SWF DefineBitsLossless2 (tag 36, format 5: ARGB premultiplied).
+bool emit_define_bits_lossless2(
+    std::vector<uint8_t>& swf_out,
+    uint16_t character_id,
+    const CachedAtlas& atlas,
+    uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2
+) {
+    if (atlas.width == 0 || atlas.height == 0 || atlas.rgba.empty()) return false;
+    const uint32_t cx1 = std::min<uint32_t>(x1, atlas.width);
+    const uint32_t cy1 = std::min<uint32_t>(y1, atlas.height);
+    const uint32_t cx2 = std::min<uint32_t>(x2, atlas.width);
+    const uint32_t cy2 = std::min<uint32_t>(y2, atlas.height);
+    if (cx2 <= cx1 || cy2 <= cy1) return false;
+
+    const uint32_t w = cx2 - cx1;
+    const uint32_t h = cy2 - cy1;
+    std::vector<uint8_t> argb(static_cast<size_t>(w) * h * 4u);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t src = (static_cast<size_t>(cy1 + y) * atlas.width + (cx1 + x)) * 4u;
+            const size_t dst = (static_cast<size_t>(y) * w + x) * 4u;
+            const uint8_t r = atlas.rgba[src + 0];
+            const uint8_t g = atlas.rgba[src + 1];
+            const uint8_t b = atlas.rgba[src + 2];
+            const uint8_t a = atlas.rgba[src + 3];
+            argb[dst + 0] = a;
+            argb[dst + 1] = static_cast<uint8_t>((static_cast<uint32_t>(r) * a + 127u) / 255u);
+            argb[dst + 2] = static_cast<uint8_t>((static_cast<uint32_t>(g) * a + 127u) / 255u);
+            argb[dst + 3] = static_cast<uint8_t>((static_cast<uint32_t>(b) * a + 127u) / 255u);
+        }
+    }
+
+    uLongf zlen = compressBound(static_cast<uLong>(argb.size()));
+    std::vector<uint8_t> payload;
+    payload.resize(7u + zlen);
+    payload[0] = static_cast<uint8_t>(character_id & 0xFFu);
+    payload[1] = static_cast<uint8_t>((character_id >> 8) & 0xFFu);
+    payload[2] = 5u; // BitmapFormat 5 = 32-bit ARGB
+    payload[3] = static_cast<uint8_t>(w & 0xFFu);
+    payload[4] = static_cast<uint8_t>((w >> 8) & 0xFFu);
+    payload[5] = static_cast<uint8_t>(h & 0xFFu);
+    payload[6] = static_cast<uint8_t>((h >> 8) & 0xFFu);
+    if (compress2(payload.data() + 7u, &zlen, argb.data(), static_cast<uLong>(argb.size()), 1) != Z_OK) {
+        return false;
+    }
+    payload.resize(7u + zlen);
+    write_tag(swf_out, 36u, payload); // Tag 36 = DefineBitsLossless2
+    return true;
+}
+
 } // namespace
 
 bool rewrite_gfx_to_swf(
     std::span<const uint8_t> gfx_bytes,
     std::vector<uint8_t>& swf_out,
     GfxShimStats& stats_out,
-    std::string& error
+    std::string& error,
+    const DdsAtlasResolver& resolver,
+    bool strip_background
 ) {
     swf_out.clear();
     stats_out = {};
@@ -66,7 +128,6 @@ bool rewrite_gfx_to_swf(
     }
 
     swf_out.reserve(gfx_bytes.size());
-    // Emit standard uncompressed SWF header ("FWS" + version + placeholder file length).
     swf_out.push_back('F');
     swf_out.push_back('W');
     swf_out.push_back('S');
@@ -74,6 +135,8 @@ bool rewrite_gfx_to_swf(
     swf_out.insert(swf_out.end(), {0, 0, 0, 0});
     swf_out.insert(swf_out.end(), gfx_bytes.data() + pos, gfx_bytes.data() + hdr_end);
     pos = hdr_end;
+
+    std::unordered_map<uint16_t, CachedAtlas> atlases;
 
     while (pos + 2 <= gfx_bytes.size()) {
         const uint16_t th = read_u16_le(gfx_bytes.data() + pos);
@@ -96,6 +159,8 @@ bool rewrite_gfx_to_swf(
 
         if (tag == 1000u) { // ExporterInfo -> strip
             ++stats_out.exporter_info_stripped;
+        } else if (tag == 9u && strip_background) { // SetBackgroundColor -> strip for transparent stage
+            ++stats_out.background_stripped;
         } else if (tag == kTagDefineCompactedFont && len >= 3) {
             CompactedFontEntry fe{};
             fe.font_id = read_u16_le(payload.data());
@@ -106,10 +171,41 @@ bool rewrite_gfx_to_swf(
             const auto df3 = build_define_font3_stub(fe);
             write_tag(swf_out, kTagDefineFont3, df3);
             ++stats_out.compacted_fonts_rewritten;
-        } else if (tag == 1008u) { // DefineSubImage
-            ++stats_out.sub_images_seen;
-        } else if (tag == 1009u) { // DefineExternalImage2
+        } else if (tag == 1009u && len >= 12) { // DefineExternalImage2
             ++stats_out.external_images_seen;
+            if (resolver) {
+                // Layout: u32 id, u16 fmt, u16 w, u16 h, u8 export_len + str, u8 file_len + str.
+                const uint16_t cid = static_cast<uint16_t>(read_u32_le(payload.data()) & 0xFFFFu);
+                const uint16_t w = read_u16_le(payload.data() + 6);
+                const uint16_t h = read_u16_le(payload.data() + 8);
+                size_t cur = 10;
+                const uint8_t elen = payload[cur++];
+                if (cur + elen < len) {
+                    cur += elen;
+                    const uint8_t flen = payload[cur++];
+                    if (cur + flen <= len) {
+                        const std::string fname(reinterpret_cast<const char*>(payload.data() + cur), flen);
+                        CachedAtlas atlas{};
+                        if (resolver(fname, w, h, atlas.rgba, atlas.width, atlas.height)) {
+                            atlases[cid] = std::move(atlas);
+                            ++stats_out.external_images_resolved;
+                        }
+                    }
+                }
+            }
+        } else if (tag == 1008u && len >= 12) { // DefineSubImage -> DefineBitsLossless2 (36)
+            ++stats_out.sub_images_seen;
+            const uint16_t sub_id = read_u16_le(payload.data() + 0);
+            const uint16_t ext_id = read_u16_le(payload.data() + 2);
+            const uint16_t x1 = read_u16_le(payload.data() + 4);
+            const uint16_t y1 = read_u16_le(payload.data() + 6);
+            const uint16_t x2 = read_u16_le(payload.data() + 8);
+            const uint16_t y2 = read_u16_le(payload.data() + 10);
+            auto it = atlases.find(ext_id);
+            if (it != atlases.end() &&
+                emit_define_bits_lossless2(swf_out, sub_id, it->second, x1, y1, x2, y2)) {
+                ++stats_out.sub_images_emitted;
+            }
         } else {
             write_tag(swf_out, tag, payload);
             ++stats_out.tags_copied;
@@ -119,7 +215,6 @@ bool rewrite_gfx_to_swf(
         pos += len;
     }
 
-    // Patch final uncompressed SWF file length at bytes 4..7.
     const uint32_t flen = static_cast<uint32_t>(swf_out.size());
     std::memcpy(swf_out.data() + 4, &flen, 4);
     return true;

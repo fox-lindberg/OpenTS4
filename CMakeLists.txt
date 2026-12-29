@@ -84,7 +84,7 @@ add_library(opents4_gfx STATIC
 target_include_directories(opents4_gfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(opents4_gfx
     PUBLIC opents4_assets opents4_core
-    PRIVATE opents4_warnings
+    PRIVATE ZLIB::ZLIB opents4_warnings
 )
 
 set(OPENTS4_RUFFLE_LIB "${CMAKE_CURRENT_SOURCE_DIR}/crates/opents4_ruffle/target/release/libopents4_ruffle.a")

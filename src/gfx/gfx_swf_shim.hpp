@@ -23,19 +23,37 @@ namespace opents4::gfx {
 
 struct GfxShimStats {
     uint32_t exporter_info_stripped = 0;
+    uint32_t background_stripped = 0;
     uint32_t compacted_fonts_rewritten = 0;
     uint32_t external_images_seen = 0;
+    uint32_t external_images_resolved = 0;
     uint32_t sub_images_seen = 0;
+    uint32_t sub_images_emitted = 0;
     uint32_t tags_copied = 0;
 };
 
+// Optional callback that resolves a DefineExternalImage2 filename (e.g. "pressstart_I1.dds")
+// into tightly-packed RGBA8 pixels matching (expected_w x expected_h).
+using DdsAtlasResolver = std::function<bool(
+    const std::string& filename,
+    uint16_t expected_w,
+    uint16_t expected_h,
+    std::vector<uint8_t>& rgba_out,
+    uint32_t& out_w,
+    uint32_t& out_h
+)>;
+
 // Rewrite an uncompressed Scaleform GFX movie into standard uncompressed SWF (FWS)
-// bytes ready to be handed to a Ruffle AVM2 runtime once embedded.
+// bytes ready to be handed to a Ruffle AVM2 runtime. When `resolver` is provided,
+// DefineExternalImage2 (1009) + DefineSubImage (1008) tags are cropped and emitted
+// as standard SWF DefineBitsLossless2 (tag 36) bitmaps.
 [[nodiscard]] bool rewrite_gfx_to_swf(
     std::span<const uint8_t> gfx_bytes,
     std::vector<uint8_t>& swf_out,
     GfxShimStats& stats_out,
-    std::string& error
+    std::string& error,
+    const DdsAtlasResolver& resolver = {},
+    bool strip_background = true
 );
 
 // Dispatches ExternalInterface calls from UI.package AS3 bytecode to OpenTS4.
