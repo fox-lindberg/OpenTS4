@@ -10,6 +10,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 futures = "0.3"
+tracing = "0.1"
 ruffle_common = { git = "https://github.com/ruffle-rs/ruffle", tag = "v0.7.1" }
 ruffle_core = { git = "https://github.com/ruffle-rs/ruffle", tag = "v0.7.1", features = ["default_font"] }
 ruffle_render_wgpu = { git = "https://github.com/ruffle-rs/ruffle", tag = "v0.7.1" }

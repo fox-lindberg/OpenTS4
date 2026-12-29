@@ -6,7 +6,7 @@
 use std::any::Any;
 use std::ffi::{CString, c_char, c_void};
 use std::slice;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 use ruffle_common::duration::FloatDuration;
 use ruffle_core::backend::locale::DeterministicLocaleBackend;
@@ -36,14 +36,61 @@ pub type ExternalCallFn = Option<
     ) -> u32,
 >;
 
-struct StdoutLogBackend;
-impl LogBackend for StdoutLogBackend {
+struct StderrLogBackend;
+impl LogBackend for StderrLogBackend {
     fn avm_trace(&self, message: &str) {
-        println!("[Ruffle TRACE] {message}");
+        eprintln!("[Ruffle TRACE] {message}");
     }
     fn avm_warning(&self, message: &str) {
-        println!("[Ruffle WARN] {message}");
+        eprintln!("[Ruffle WARN] {message}");
     }
+}
+
+// Minimal zero-dependency tracing subscriber so ruffle_core's uncaught AVM2
+// exceptions (reported via tracing::error!) print straight to stderr.
+struct StderrEventVisitor(String);
+impl tracing::field::Visit for StderrEventVisitor {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
+        if field.name() == "message" {
+            self.0.push_str(&format!("{value:?}"));
+        } else {
+            self.0.push_str(&format!("{}={value:?}", field.name()));
+        }
+    }
+}
+
+struct StderrSubscriber;
+impl tracing::Subscriber for StderrSubscriber {
+    fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
+        *meta.level() <= tracing::Level::WARN
+    }
+    fn new_span(&self, _attrs: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut vis = StderrEventVisitor(String::new());
+        event.record(&mut vis);
+        let meta = event.metadata();
+        if *meta.level() <= tracing::Level::ERROR {
+            eprintln!("[Ruffle ERROR {}] {}", meta.target(), vis.0);
+        } else if meta.target().starts_with("ruffle_core::avm") || meta.target().starts_with("avm") {
+            eprintln!("[Ruffle WARN {}] {}", meta.target(), vis.0);
+        }
+    }
+    fn enter(&self, _span: &tracing::span::Id) {}
+    fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+fn ensure_tracing_installed() {
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(StderrSubscriber);
+    });
 }
 
 struct BridgeExternalProvider {
@@ -131,6 +178,7 @@ pub extern "C" fn opents4_ruffle_create(
     ext_cb: ExternalCallFn,
     ext_userdata: *mut c_void,
 ) -> *mut OpenTs4RuffleHost {
+    ensure_tracing_installed();
     let w = width.max(1);
     let h = height.max(1);
     let instance = create_wgpu_instance(
@@ -186,7 +234,7 @@ pub extern "C" fn opents4_ruffle_load_swf(
     let player = PlayerBuilder::new()
         .with_renderer(renderer)
         .with_locale(DeterministicLocaleBackend::default())
-        .with_log(StdoutLogBackend)
+        .with_log(StderrLogBackend)
         .with_external_interface(Box::new(BridgeExternalProvider {
             cb: host.ext_cb,
             userdata: host.ext_userdata,

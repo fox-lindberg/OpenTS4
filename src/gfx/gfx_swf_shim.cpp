@@ -165,8 +165,13 @@ bool rewrite_gfx_to_swf(
             ++stats_out.imports_stripped;
             if (!injected_shared_fonts && shared_fonts && !shared_fonts->empty()) {
                 injected_shared_fonts = true;
+                // Remap shared font stubs to high IDs (60001+) so they never collide
+                // with the movie's own bitmap/shape character IDs (1..9).
+                uint16_t remapped_id = 60001u;
                 for (const auto& fe : *shared_fonts) {
-                    const auto df3 = build_define_font3_stub(fe);
+                    CompactedFontEntry copy = fe;
+                    copy.font_id = remapped_id++;
+                    const auto df3 = build_define_font3_stub(copy);
                     write_tag(swf_out, kTagDefineFont3, df3);
                     ++stats_out.compacted_fonts_rewritten;
                 }
