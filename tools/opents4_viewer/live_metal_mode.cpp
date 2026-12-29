@@ -132,11 +132,61 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     ei_router.register_command("ui.dialog.pick_result", [](const std::string& args) {
         std::cout << "[Ruffle EI] ui.dialog.pick_result(" << args << ")\n";
     });
-    ei_router.register_command("CallGameService", [](const std::string& args) {
-        std::cout << "[Ruffle EI] CallGameService(" << args << ")\n";
-    });
+    // Count locally mounted DLC packs for real HasPackEntitlement checks.
+    size_t mounted_pack_count = 0;
+    if (!packs_dir.empty()) {
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(packs_dir, ec)) {
+            if (entry.is_directory(ec)) ++mounted_pack_count;
+        }
+    }
+
     HudLayerStack hud_stack;
     std::vector<render::UiSpriteDraw> hud_sprites;
+
+    // Persistent UI.package handle + shared fonts + typed ExternalInterface router.
+    ei_router.register_query("CallGameService", [&](const std::string& args) -> gfx::EiValue {
+        const size_t tab = args.find('\t');
+        const std::string svc = (tab == std::string::npos) ? args : args.substr(0, tab);
+        const std::string rest = (tab == std::string::npos) ? std::string{} : args.substr(tab + 1);
+
+        if (svc == "GetGameState") {
+            const char* st = "MainMenu";
+            if (game_state == GameState::LoadingInitial) st = "LoadingInitial";
+            else if (game_state == GameState::LoadingLot) st = "LoadingLot";
+            else if (game_state == GameState::InLot) {
+                st = hud_stack.is_layer_visible("buildbuynavigation") ? "BuildBuy" : "InLot";
+            }
+            std::cout << "[CallGameService] GetGameState -> \"" << st << "\"\n";
+            return gfx::EiValue::from_string(st);
+        }
+        if (svc == "GetCurrencyBucks") {
+            if (live_snap.funds == 0) {
+                std::cout << "[CallGameService] GetCurrencyBucks -> 0 (not yet parsed from standalone save)\n";
+            } else {
+                std::cout << "[CallGameService] GetCurrencyBucks -> " << live_snap.funds << '\n';
+            }
+            return gfx::EiValue::from_number(static_cast<double>(live_snap.funds));
+        }
+        if (svc == "BBIsLotOwnedByPlayer" || svc == "IsLotEditable" || svc == "BBIsLotFreeBuild") {
+            const bool in_lot = (game_state == GameState::InLot);
+            std::cout << "[CallGameService] " << svc << " -> " << (in_lot ? "true" : "false") << '\n';
+            return gfx::EiValue::from_bool(in_lot);
+        }
+        if (svc == "IsWorldbuilder") {
+            std::cout << "[CallGameService] IsWorldbuilder -> false\n";
+            return gfx::EiValue::from_bool(false);
+        }
+        if (svc == "HasPackEntitlement") {
+            // Check whether packs_dir actually has DLC packs mounted on disk.
+            const bool entitled = (mounted_pack_count > 0);
+            std::cout << "[CallGameService] HasPackEntitlement(" << rest << ") -> "
+                      << (entitled ? "true" : "false") << " (mounted_packs=" << mounted_pack_count << ")\n";
+            return gfx::EiValue::from_bool(entitled);
+        }
+        std::cout << "[CallGameService UNHANDLED] " << svc << "(" << rest << ")\n";
+        return gfx::EiValue::undefined();
+    });
 
     std::future<std::string> mount_future;
     bool mount_started = false;

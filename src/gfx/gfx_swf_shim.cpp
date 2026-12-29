@@ -276,12 +276,32 @@ void ExternalInterfaceRouter::register_command(const std::string& name, Handler 
     handlers_[name] = std::move(handler);
 }
 
+void ExternalInterfaceRouter::register_query(const std::string& name, QueryHandler handler) {
+    queries_[name] = std::move(handler);
+}
+
 bool ExternalInterfaceRouter::dispatch(const std::string& name, const std::string& args) const {
-    if (auto it = handlers_.find(name); it != handlers_.end()) {
-        if (it->second) it->second(args);
-        return true;
+    bool handled = false;
+    (void)dispatch_value(name, args, handled);
+    return handled;
+}
+
+EiValue ExternalInterfaceRouter::dispatch_value(
+    const std::string& name,
+    const std::string& args,
+    bool& out_handled
+) const {
+    if (auto qit = queries_.find(name); qit != queries_.end()) {
+        out_handled = true;
+        return qit->second ? qit->second(args) : EiValue::undefined();
     }
-    return is_noop_hook(name);
+    if (auto it = handlers_.find(name); it != handlers_.end()) {
+        out_handled = true;
+        if (it->second) it->second(args);
+        return EiValue::undefined();
+    }
+    out_handled = is_noop_hook(name);
+    return EiValue::undefined();
 }
 
 } // namespace opents4::gfx

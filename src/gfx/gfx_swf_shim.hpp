@@ -61,25 +61,52 @@ using DdsAtlasResolver = std::function<bool(
     const std::vector<CompactedFontEntry>* shared_fonts = nullptr
 );
 
+// Typed return value passed back from C++ to Ruffle AS3 ExternalInterface.call(...).
+enum class EiValueKind : uint32_t {
+    Undefined = 0,
+    Bool = 1,
+    Number = 2,
+    String = 3,
+    Null = 4,
+};
+
+struct EiValue {
+    EiValueKind kind = EiValueKind::Undefined;
+    std::string text;
+
+    static EiValue undefined() { return {EiValueKind::Undefined, {}}; }
+    static EiValue null_val() { return {EiValueKind::Null, {}}; }
+    static EiValue from_bool(bool b) { return {EiValueKind::Bool, b ? "true" : "false"}; }
+    static EiValue from_number(double n) { return {EiValueKind::Number, std::to_string(n)}; }
+    static EiValue from_string(std::string s) { return {EiValueKind::String, std::move(s)}; }
+};
+
 // Dispatches ExternalInterface calls from UI.package AS3 bytecode to OpenTS4.
 class ExternalInterfaceRouter {
 public:
     using Handler = std::function<void(const std::string& args)>;
+    using QueryHandler = std::function<EiValue(const std::string& args)>;
 
     ExternalInterfaceRouter();
 
-    // Register a handler for one of the 12 core ui.* gameplay/UI commands.
+    // Register a void handler for one of the 12 core ui.* gameplay/UI commands.
     void register_command(const std::string& name, Handler handler);
 
-    // Dispatch a command from AS3 ExternalInterface.call(name, args).
-    // Returns true if handled or recognized as an intentional QA no-op hook.
+    // Register a typed query handler returning a value back to AS3.
+    void register_query(const std::string& name, QueryHandler handler);
+
+    // Dispatch a command (void) from AS3 ExternalInterface.call(name, args).
     [[nodiscard]] bool dispatch(const std::string& name, const std::string& args) const;
+
+    // Dispatch a call and capture its typed return value for AS3.
+    [[nodiscard]] EiValue dispatch_value(const std::string& name, const std::string& args, bool& out_handled) const;
 
     [[nodiscard]] static bool is_noop_hook(const std::string& name) noexcept;
     [[nodiscard]] static const std::vector<std::string>& core_command_names();
 
 private:
     std::unordered_map<std::string, Handler> handlers_;
+    std::unordered_map<std::string, QueryHandler> queries_;
 };
 
 } // namespace opents4::gfx

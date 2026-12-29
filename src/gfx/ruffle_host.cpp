@@ -4,11 +4,19 @@
 
 #include "gfx/ruffle_host.hpp"
 
+#include <algorithm>
+#include <cstring>
 #include <iostream>
 
 #ifdef OPENTS4_WITH_RUFFLE
 extern "C" {
-using OpenTs4RuffleExtCb = void (*)(void* userdata, const char* name, const char* args);
+using OpenTs4RuffleExtCb = uint32_t (*)(
+    void* userdata,
+    const char* name,
+    const char* args,
+    char* out_buf,
+    size_t out_cap
+);
 
 void* opents4_ruffle_create(uint32_t width, uint32_t height, OpenTs4RuffleExtCb ext_cb, void* ext_userdata);
 bool opents4_ruffle_load_swf(void* handle, const uint8_t* swf_bytes, size_t swf_len);
@@ -20,14 +28,28 @@ void opents4_ruffle_destroy(void* handle);
 } // extern "C"
 
 namespace {
-void ruffle_ext_trampoline(void* userdata, const char* name, const char* args) {
-    if (!userdata || !name) return;
+uint32_t ruffle_ext_trampoline(
+    void* userdata,
+    const char* name,
+    const char* args,
+    char* out_buf,
+    size_t out_cap
+) {
+    if (!userdata || !name) return 0u;
     auto* router = static_cast<opents4::gfx::ExternalInterfaceRouter*>(userdata);
     const std::string cmd(name);
     const std::string arg_str = args ? std::string(args) : std::string{};
-    if (!router->dispatch(cmd, arg_str)) {
+    bool handled = false;
+    const opents4::gfx::EiValue val = router->dispatch_value(cmd, arg_str, handled);
+    if (!handled) {
         std::cout << "[Ruffle EI noop] " << cmd << "(" << arg_str << ")\n";
     }
+    if (out_buf && out_cap > 0) {
+        const size_t n = std::min(val.text.size(), out_cap - 1);
+        std::memcpy(out_buf, val.text.data(), n);
+        out_buf[n] = '\0';
+    }
+    return static_cast<uint32_t>(val.kind);
 }
 } // namespace
 #endif

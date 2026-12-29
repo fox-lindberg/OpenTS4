@@ -25,8 +25,16 @@ use ruffle_render_wgpu::target::TextureTarget;
 use ruffle_render_wgpu::wgpu;
 
 /// Callback invoked whenever AS3 executes `ExternalInterface.call(name, ...)`.
-pub type ExternalCallFn =
-    Option<extern "C" fn(userdata: *mut c_void, name: *const c_char, args: *const c_char)>;
+/// Return value kind tags: 0=Undefined, 1=Bool (val="true"/"false"), 2=Number, 3=String, 4=Null.
+pub type ExternalCallFn = Option<
+    extern "C" fn(
+        userdata: *mut c_void,
+        name: *const c_char,
+        args: *const c_char,
+        out_buf: *mut c_char,
+        out_cap: usize,
+    ) -> u32,
+>;
 
 struct StdoutLogBackend;
 impl LogBackend for StdoutLogBackend {
@@ -59,7 +67,23 @@ impl ExternalInterfaceProvider for BridgeExternalProvider {
             .join("\t");
         if let Some(cb) = self.cb {
             if let (Ok(cn), Ok(ca)) = (CString::new(name), CString::new(joined.as_str())) {
-                cb(self.userdata as *mut c_void, cn.as_ptr(), ca.as_ptr());
+                let mut out_buf = [0u8; 4096];
+                let kind = cb(
+                    self.userdata as *mut c_void,
+                    cn.as_ptr(),
+                    ca.as_ptr(),
+                    out_buf.as_mut_ptr() as *mut c_char,
+                    out_buf.len(),
+                );
+                let len = out_buf.iter().position(|&b| b == 0).unwrap_or(out_buf.len());
+                let text = String::from_utf8_lossy(&out_buf[..len]).to_string();
+                return match kind {
+                    1 => Value::Bool(text == "true" || text == "1"),
+                    2 => Value::Number(text.parse::<f64>().unwrap_or(0.0)),
+                    3 => Value::String(text),
+                    4 => Value::Null,
+                    _ => Value::Undefined,
+                };
             }
         } else {
             println!("[Ruffle EI] {name}({joined})");
