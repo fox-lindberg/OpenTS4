@@ -54,6 +54,63 @@ struct LdnbFloorDims {
     uint8_t num_levels = 0;
 };
 
+struct LdnbFloorPatternEntry {
+    uint64_t instance = 0;
+    uint32_t type = 0;
+    uint32_t group = 0;
+    uint32_t pattern_id = 0;
+    uint32_t flags = 0;
+};
+
+struct LdnbFloorCell {
+    uint16_t q[4] = {0, 0, 0, 0}; // Four quadrant/corner pattern IDs per tile
+};
+
+struct LdnbFloorPatternLayer {
+    uint8_t width = 0;
+    uint8_t depth = 0;
+    uint8_t num_levels = 0;
+    std::vector<LdnbFloorCell> cells; // size = width * depth * num_levels
+
+    [[nodiscard]] size_t cell_index(uint32_t x, uint32_t z, uint32_t level) const noexcept {
+        return (static_cast<size_t>(level) * depth + z) * width + x;
+    }
+};
+
+struct LdnbFloorElevationLayer {
+    std::vector<float> heights;
+    size_t valid_count = 0;
+    size_t nan_count = 0; // Cutaway / unbuilt tile sentinel count
+};
+
+struct LdnbWallVertex {
+    uint8_t flags = 0;
+    uint8_t x = 0;
+    uint8_t z = 0;
+    uint8_t level = 0;
+};
+
+struct LdnbWallEdge {
+    uint16_t flags = 0;
+    uint8_t x0 = 0;
+    uint8_t z0 = 0;
+    uint8_t level0 = 0;
+    uint8_t x1 = 0;
+    uint8_t z1 = 0;
+    uint8_t level1 = 0;
+};
+
+struct LdnbWallLevel {
+    uint32_t level_version = 0;
+    std::vector<LdnbWallVertex> vertices;
+    std::vector<LdnbWallEdge> edges;
+};
+
+struct LdnbWallGraph {
+    uint32_t version = 0;
+    std::vector<LdnbWallLevel> levels;
+};
+
 struct LdnbArchive {
     uint32_t version = 0;
     uint32_t table_count = 0;
@@ -87,5 +144,38 @@ struct LdnbArchive {
     std::span<const uint8_t> data,
     LdnbFloorDims& out
 ) noexcept;
+
+// Decode FloorPatternMap (0xf8b7fd69): 16-byte header + u32 count + N * 24-byte entries.
+[[nodiscard]] bool parse_ldnb_floor_pattern_map(
+    const LdnbArchive& archive,
+    std::span<const uint8_t> data,
+    std::vector<LdnbFloorPatternEntry>& out,
+    std::string& error
+);
+
+// Decode FloorPatternLayer (0x251d6fdc): W * D * L grid of 8-byte cells (4 * u16 pattern IDs).
+[[nodiscard]] bool parse_ldnb_floor_pattern_layer(
+    const LdnbArchive& archive,
+    std::span<const uint8_t> data,
+    const LdnbFloorDims& dims,
+    LdnbFloorPatternLayer& out,
+    std::string& error
+);
+
+// Decode FloorElevationLayer (0xe17a612d): f32 vertex heights with NaN sentinel tracking.
+[[nodiscard]] bool parse_ldnb_floor_elevation_layer(
+    const LdnbArchive& archive,
+    std::span<const uint8_t> data,
+    LdnbFloorElevationLayer& out,
+    std::string& error
+);
+
+// Decode WallGraph (0x7b36e0d3): u32 version + repeated level blocks ("TREV" 7B verts, "TCES" 12B edges).
+[[nodiscard]] bool parse_ldnb_wall_graph(
+    const LdnbArchive& archive,
+    std::span<const uint8_t> data,
+    LdnbWallGraph& out,
+    std::string& error
+);
 
 } // namespace opents4::assets

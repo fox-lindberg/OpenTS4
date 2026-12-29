@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "assets/ldnb.hpp"
 #include "core/math.hpp"
 
 #include <cstdint>
@@ -53,6 +54,14 @@ void build_architecture_mesh(
     int32_t max_level,
     ArchitectureMesh& out_walls,
     ArchitectureMesh& out_floors
+);
+
+// Convert decoded LDNB v3 floor pattern cells and WallGraph edges into LotArchitecture.
+void build_architecture_from_ldnb(
+    const LdnbFloorDims& dims,
+    const LdnbFloorPatternLayer* floor_layer,
+    const LdnbWallGraph* wall_graph,
+    LotArchitecture& out_arch
 );
 
 // Extract basic level/size stats from raw ZoneObjectData.architecture_data bytes.

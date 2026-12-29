@@ -3,11 +3,14 @@
 // Unit tests for the clean-room Scaleform GFx movie parser (src/gfx/),
 // LDNB v3 lot architecture container parser, and CASP part parser.
 
+#include "assets/architecture.hpp"
 #include "assets/casp.hpp"
 #include "assets/geom.hpp"
 #include "assets/ldnb.hpp"
 #include "assets/lrle.hpp"
 #include "gfx/gfx_movie.hpp"
+
+#include <cmath>
 
 #include <cstdint>
 #include <cstring>
@@ -171,6 +174,130 @@ int run_gfx_world_tests() {
             rgba[12] != 255 || rgba[13] != 0 || rgba[14] != 0) {
             std::cerr << "[FAIL] LRLE V002 decode failed: " << err << '\n';
             ++failures;
+        }
+    }
+
+    // 5. Synthetic LDNB v3 bundle testing FloorPatternMap, FloorPatternLayer,
+    //    FloorElevationLayer (with NaN sentinel), and WallGraph (TREV + TCES).
+    {
+        auto push_f32 = [](std::vector<uint8_t>& buf, float v) {
+            uint32_t bits = 0;
+            std::memcpy(&bits, &v, 4);
+            push_u32(buf, bits);
+        };
+        auto push_u24_be = [](std::vector<uint8_t>& buf, uint32_t v) {
+            buf.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+            buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+            buf.push_back(static_cast<uint8_t>(v & 0xFF));
+        };
+
+        // Section 0: FloorManager (2x2x1)
+        const std::vector<uint8_t> s_fm = {13, 0, 0, 0, 2, 2, 1};
+
+        // Section 1: FloorPatternMap (16 B header + u32 count=1 + 24 B entry)
+        std::vector<uint8_t> s_fpm(16, 0);
+        push_u32(s_fpm, 1);
+        push_u64(s_fpm, 0x1A37BULL);
+        push_u32(s_fpm, 0xB4F762C9u);
+        push_u32(s_fpm, 0);
+        push_u32(s_fpm, 7);
+        push_u32(s_fpm, 0x2C0);
+
+        // Section 2: FloorPatternLayer (2x2x1 = 4 cells * 8 B = 32 B)
+        std::vector<uint8_t> s_fpl(32, 0);
+        // Mark cell (1, 0, lvl=0) with pattern ID 7 in all 4 quadrants.
+        for (int k = 0; k < 4; ++k) {
+            s_fpl[8 + k * 2] = 7;
+            s_fpl[8 + k * 2 + 1] = 0;
+        }
+
+        // Section 3: FloorElevationLayer (3 floats: valid, NaN sentinel, valid)
+        std::vector<uint8_t> s_fel;
+        push_f32(s_fel, 1.5f);
+        push_f32(s_fel, std::numeric_limits<float>::quiet_NaN());
+        push_f32(s_fel, 3.0f);
+
+        // Section 4: WallGraph (version=7, 1 level, 2 TREV verts, 1 TCES edge)
+        std::vector<uint8_t> s_wg;
+        push_u32(s_wg, 7); // version
+        push_u32(s_wg, 5); // level_version
+        s_wg.insert(s_wg.end(), {'T', 'R', 'E', 'V'});
+        push_u32(s_wg, 2); // vertex count
+        s_wg.insert(s_wg.end(), {0xFF, 0, 0, 0, 0, 0, 0xFF});
+        s_wg.insert(s_wg.end(), {0xFF, 2, 0, 0, 0, 2, 0xFF});
+        s_wg.insert(s_wg.end(), {'T', 'C', 'E', 'S'});
+        push_u32(s_wg, 1); // edge count
+        s_wg.insert(s_wg.end(), {0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0});
+
+        const std::vector<std::pair<uint64_t, std::vector<uint8_t>>> secs = {
+            {opents4::assets::kLdnbKeyFloorManager,         s_fm},
+            {opents4::assets::kLdnbKeyFloorPatternMap,      s_fpm},
+            {opents4::assets::kLdnbKeyFloorPatternLayer,    s_fpl},
+            {opents4::assets::kLdnbKeyFloorElevationLayer,  s_fel},
+            {opents4::assets::kLdnbKeyWallGraph,            s_wg},
+        };
+
+        std::vector<uint8_t> payload;
+        std::vector<uint32_t> rel_offs;
+        for (const auto& [_, bytes] : secs) {
+            rel_offs.push_back(static_cast<uint32_t>(payload.size()));
+            payload.insert(payload.end(), bytes.begin(), bytes.end());
+        }
+        rel_offs.push_back(static_cast<uint32_t>(payload.size()));
+        // Pad payload to 8-byte alignment for table_a_off.
+        while ((40 + payload.size()) % 8 != 0) payload.push_back(0);
+
+        const uint32_t n = static_cast<uint32_t>(secs.size());
+        const uint32_t hdr_sz = 40;
+        const uint32_t table_a_off = hdr_sz + static_cast<uint32_t>(payload.size());
+        const uint32_t table_b_off = table_a_off + n * 8;
+        const uint32_t footer_off  = table_b_off + (n + 1) * 12;
+
+        std::vector<uint8_t> blob;
+        blob.insert(blob.end(), {'L', 'D', 'N', 'B'});
+        push_u32(blob, 3);
+        push_u32(blob, 0); push_u32(blob, 0);
+        push_u32(blob, n);
+        push_u32(blob, table_a_off);
+        push_u32(blob, footer_off);
+        push_u32(blob, hdr_sz);
+        push_u32(blob, n);
+        push_u32(blob, table_b_off);
+        blob.insert(blob.end(), payload.begin(), payload.end());
+        for (uint32_t i = 0; i < n; ++i) { push_u32(blob, 1); push_u32(blob, 0); }
+        for (uint32_t i = 0; i < n; ++i) { push_u64(blob, secs[i].first); push_u32(blob, i); }
+        push_u64(blob, 0); push_u32(blob, n);
+        for (uint32_t off : rel_offs) push_u24_be(blob, off);
+
+        opents4::assets::LdnbArchive arch;
+        opents4::assets::LdnbFloorDims dims;
+        std::vector<opents4::assets::LdnbFloorPatternEntry> fpm;
+        opents4::assets::LdnbFloorPatternLayer fpl;
+        opents4::assets::LdnbFloorElevationLayer fel;
+        opents4::assets::LdnbWallGraph wg;
+        opents4::assets::LotArchitecture lot_arch;
+        std::string err;
+
+        if (!opents4::assets::parse_ldnb(blob, arch, err) ||
+            !opents4::assets::parse_ldnb_floor_dims(arch, blob, dims) ||
+            !opents4::assets::parse_ldnb_floor_pattern_map(arch, blob, fpm, err) ||
+            !opents4::assets::parse_ldnb_floor_pattern_layer(arch, blob, dims, fpl, err) ||
+            !opents4::assets::parse_ldnb_floor_elevation_layer(arch, blob, fel, err) ||
+            !opents4::assets::parse_ldnb_wall_graph(arch, blob, wg, err)) {
+            std::cerr << "[FAIL] LDNB section parsers failed: " << err << '\n';
+            ++failures;
+        } else {
+            opents4::assets::build_architecture_from_ldnb(dims, &fpl, &wg, lot_arch);
+            if (fpm.size() != 1 || fpm[0].pattern_id != 7 || fpm[0].instance != 0x1A37BULL ||
+                fpl.cells.size() != 4 || fpl.cells[1].q[0] != 7 ||
+                fel.heights.size() != 3 || fel.valid_count != 2 || fel.nan_count != 1 ||
+                wg.version != 7 || wg.levels.size() != 1 ||
+                wg.levels[0].vertices.size() != 2 || wg.levels[0].edges.size() != 1 ||
+                wg.levels[0].edges[0].x1 != 2 ||
+                lot_arch.floors.size() != 1 || lot_arch.walls.size() != 1) {
+                std::cerr << "[FAIL] LDNB section values mismatch\n";
+                ++failures;
+            }
         }
     }
 

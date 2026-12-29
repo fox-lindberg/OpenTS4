@@ -15,6 +15,7 @@ struct LiveMetalOptions {
     int connect_port = 47400;
     std::string app_dir = "/Applications/EA Games/The Sims 4.app/Contents";
     std::string packs_dir;
+    std::string save_path; // Optional .save path for read-only LDNB v3 walls & floors
 };
 
 int run_live_metal_viewer(const LiveMetalOptions& opts);

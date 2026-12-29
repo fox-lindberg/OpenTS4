@@ -10,9 +10,13 @@
 #include "live_metal_mode.hpp"
 #include "hud_overlay.hpp"
 
+#include "assets/architecture.hpp"
+#include "assets/dbpf.hpp"
 #include "assets/dbpf_writer.hpp"
+#include "assets/ldnb.hpp"
 #include "audio/audio_engine.hpp"
 #include "protocol/live_snapshot.hpp"
+#include "protocol/proto_wire.hpp"
 #include "protocol/tcp_line_client.hpp"
 #include "render/camera.hpp"
 #include "render/gpu_renderer.hpp"
@@ -76,6 +80,69 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     std::string aerr;
     if (!audio_engine.init(aerr)) {
         std::cerr << "[OpenTS4 Audio] Disabled: " << aerr << '\n';
+    }
+
+    // Optional read-only LDNB v3 lot architecture loader (walls & floors).
+    assets::LotArchitecture lot_arch;
+    bool has_lot_arch = false;
+    int32_t arch_built_level = -999;
+    render::GpuMesh arch_wall_mesh{};
+    render::GpuMesh arch_floor_mesh{};
+    if (!opts.save_path.empty()) {
+        assets::DbpfPackage spkg;
+        std::string serr;
+        if (spkg.open(opts.save_path, serr)) {
+            const assets::DbpfEntry* best_zone = nullptr;
+            for (const auto& e : spkg.entries()) {
+                if (e.key.type != 0x00000006u) continue;
+                if (!best_zone || e.mem_size > best_zone->mem_size) {
+                    best_zone = &e;
+                }
+            }
+            if (best_zone) {
+                std::vector<uint8_t> zraw;
+                if (spkg.read_entry(*best_zone, zraw, serr)) {
+                    std::vector<uint8_t> abytes;
+                    protocol::ProtoReader zr(zraw);
+                    protocol::ProtoField zf;
+                    while (zr.read_next(zf, serr)) {
+                        if (zf.field_number == 2) {
+                            abytes.assign(zf.bytes.begin(), zf.bytes.end());
+                            break;
+                        }
+                    }
+                    assets::LdnbArchive ldnb;
+                    assets::LdnbFloorDims dims;
+                    if (!abytes.empty() && assets::parse_ldnb(abytes, ldnb, serr) &&
+                        assets::parse_ldnb_floor_dims(ldnb, abytes, dims)) {
+                        std::vector<assets::LdnbFloorPatternEntry> fpm;
+                        assets::LdnbFloorPatternLayer fpl;
+                        assets::LdnbFloorElevationLayer fel;
+                        assets::LdnbWallGraph wg;
+                        std::string lerr;
+                        const bool has_fpm = assets::parse_ldnb_floor_pattern_map(ldnb, abytes, fpm, lerr);
+                        const bool has_fpl = assets::parse_ldnb_floor_pattern_layer(ldnb, abytes, dims, fpl, lerr);
+                        const bool has_fel = assets::parse_ldnb_floor_elevation_layer(ldnb, abytes, fel, lerr);
+                        const bool has_wg  = assets::parse_ldnb_wall_graph(ldnb, abytes, wg, lerr);
+                        assets::build_architecture_from_ldnb(
+                            dims,
+                            has_fpl ? &fpl : nullptr,
+                            has_wg ? &wg : nullptr,
+                            lot_arch);
+                        has_lot_arch = !lot_arch.floors.empty() || !lot_arch.walls.empty();
+                        std::cout << "[OpenTS4 LDNB] " << static_cast<int>(dims.width) << "x"
+                                  << static_cast<int>(dims.depth) << "x" << static_cast<int>(dims.num_levels)
+                                  << " floors=" << lot_arch.floors.size()
+                                  << " walls=" << lot_arch.walls.size()
+                                  << " patterns=" << (has_fpm ? fpm.size() : 0)
+                                  << " elev_valid=" << (has_fel ? fel.valid_count : 0)
+                                  << " elev_nan=" << (has_fel ? fel.nan_count : 0) << '\n';
+                    }
+                }
+            }
+        } else {
+            std::cerr << "[OpenTS4 LDNB] Failed to open save '" << opts.save_path << "': " << serr << '\n';
+        }
     }
 
     protocol::TcpLineClient client;
@@ -338,6 +405,44 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 gd.double_sided = true;
                 draws.push_back(gd);
             }
+            if (has_lot_arch) {
+                if (arch_built_level != hud.max_floor_level) {
+                    assets::ArchitectureMesh wmesh, fmesh;
+                    assets::build_architecture_mesh(lot_arch, hud.max_floor_level, wmesh, fmesh);
+                    gpu.destroy_mesh(arch_wall_mesh);
+                    gpu.destroy_mesh(arch_floor_mesh);
+                    std::string uerr;
+                    if (!wmesh.positions.empty() && !wmesh.indices.empty()) {
+                        std::vector<render::GpuVertex> wv;
+                        render::pack_gpu_vertices(wmesh.positions, wmesh.uvs, wmesh.indices, wv);
+                        (void)gpu.upload_mesh(wv, wmesh.indices, arch_wall_mesh, uerr);
+                    }
+                    if (!fmesh.positions.empty() && !fmesh.indices.empty()) {
+                        std::vector<render::GpuVertex> fv;
+                        render::pack_gpu_vertices(fmesh.positions, fmesh.uvs, fmesh.indices, fv);
+                        (void)gpu.upload_mesh(fv, fmesh.indices, arch_floor_mesh, uerr);
+                    }
+                    arch_built_level = hud.max_floor_level;
+                }
+                if (arch_floor_mesh.vbuf) {
+                    render::GpuDrawCall fd{};
+                    fd.mesh = &arch_floor_mesh;
+                    render::make_trs_matrix(0.0f, 0.01f, 0.0f, 0, 0, 0, 1, 1.0f, fd.model);
+                    fd.tint[0] = 0.80f; fd.tint[1] = 0.76f; fd.tint[2] = 0.69f; fd.tint[3] = 1.0f;
+                    fd.double_sided = true;
+                    fd.wireframe = hud.show_wire;
+                    draws.push_back(fd);
+                }
+                if (arch_wall_mesh.vbuf) {
+                    render::GpuDrawCall wd{};
+                    wd.mesh = &arch_wall_mesh;
+                    render::make_trs_matrix(0.0f, 0.0f, 0.0f, 0, 0, 0, 1, 1.0f, wd.model);
+                    wd.tint[0] = 0.90f; wd.tint[1] = 0.88f; wd.tint[2] = 0.84f; wd.tint[3] = 1.0f;
+                    wd.double_sided = !hud.cull_backfaces;
+                    wd.wireframe = hud.show_wire;
+                    draws.push_back(wd);
+                }
+            }
             for (const auto& obj : live_snap.lot_objects) {
                 if (obj.level > hud.max_floor_level) continue;
                 const auto& model = cache.get_or_load(gpu, obj.guid);
@@ -441,6 +546,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     }
 
     audio_engine.shutdown();
+    gpu.destroy_mesh(arch_wall_mesh);
+    gpu.destroy_mesh(arch_floor_mesh);
     cache.shutdown(gpu);
     gpu.shutdown();
     SDL_DestroyWindow(window);

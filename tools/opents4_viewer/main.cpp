@@ -94,6 +94,7 @@ int main(int argc, char** argv) {
     int connect_port = 0;
     std::string app_dir = "/Applications/EA Games/The Sims 4.app/Contents";
     std::string packs_dir;
+    std::string save_path;
     bool legacy_wireframe = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -103,6 +104,8 @@ int main(int argc, char** argv) {
             app_dir = argv[++i];
         } else if (arg == "--packs-dir" && i + 1 < argc) {
             packs_dir = argv[++i];
+        } else if (arg == "--save" && i + 1 < argc) {
+            save_path = argv[++i];
         } else if (arg == "--wireframe") {
             legacy_wireframe = true;
         }
@@ -113,6 +116,7 @@ int main(int argc, char** argv) {
         opts.connect_port = connect_port;
         opts.app_dir = app_dir;
         opts.packs_dir = packs_dir;
+        opts.save_path = save_path;
         return opents4::viewer::run_live_metal_viewer(opts);
     }
 

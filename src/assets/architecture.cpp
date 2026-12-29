@@ -93,6 +93,76 @@ void build_architecture_mesh(
     }
 }
 
+void build_architecture_from_ldnb(
+    const LdnbFloorDims& dims,
+    const LdnbFloorPatternLayer* floor_layer,
+    const LdnbWallGraph* wall_graph,
+    LotArchitecture& out_arch
+) {
+    out_arch = {};
+    if (dims.width == 0 || dims.depth == 0 || dims.num_levels == 0) return;
+
+    const float half_w = static_cast<float>(dims.width) * 0.5f;
+    const float half_d = static_cast<float>(dims.depth) * 0.5f;
+    bool has_any = false;
+
+    // 1. Floor slabs from non-zero FloorPatternLayer cells.
+    if (floor_layer && !floor_layer->cells.empty()) {
+        for (uint32_t lvl = 0; lvl < floor_layer->num_levels; ++lvl) {
+            for (uint32_t z = 0; z < floor_layer->depth; ++z) {
+                for (uint32_t x = 0; x < floor_layer->width; ++x) {
+                    const size_t idx = floor_layer->cell_index(x, z, lvl);
+                    if (idx >= floor_layer->cells.size()) continue;
+                    const auto& cell = floor_layer->cells[idx];
+                    if (cell.q[0] == 0 && cell.q[1] == 0 && cell.q[2] == 0 && cell.q[3] == 0) {
+                        continue;
+                    }
+                    FloorQuad fq{};
+                    fq.min_x = static_cast<float>(x) - half_w;
+                    fq.min_z = static_cast<float>(z) - half_d;
+                    fq.max_x = fq.min_x + 1.0f;
+                    fq.max_z = fq.min_z + 1.0f;
+                    fq.level = static_cast<int32_t>(lvl);
+                    out_arch.floors.push_back(fq);
+                    if (!has_any) {
+                        out_arch.min_level = out_arch.max_level = fq.level;
+                        has_any = true;
+                    } else {
+                        out_arch.min_level = std::min(out_arch.min_level, fq.level);
+                        out_arch.max_level = std::max(out_arch.max_level, fq.level);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Extruded wall segments from WallGraph TCES edge records.
+    if (wall_graph) {
+        for (size_t li = 0; li < wall_graph->levels.size(); ++li) {
+            const auto& level_data = wall_graph->levels[li];
+            for (const auto& edge : level_data.edges) {
+                if (edge.x0 == edge.x1 && edge.z0 == edge.z1) continue;
+                WallSegment ws{};
+                ws.x0 = static_cast<float>(edge.x0) - half_w;
+                ws.z0 = static_cast<float>(edge.z0) - half_d;
+                ws.x1 = static_cast<float>(edge.x1) - half_w;
+                ws.z1 = static_cast<float>(edge.z1) - half_d;
+                ws.level = static_cast<int32_t>(li);
+                ws.height = kFloorHeightMeters;
+                ws.thickness = 0.16f;
+                out_arch.walls.push_back(ws);
+                if (!has_any) {
+                    out_arch.min_level = out_arch.max_level = ws.level;
+                    has_any = true;
+                } else {
+                    out_arch.min_level = std::min(out_arch.min_level, ws.level);
+                    out_arch.max_level = std::max(out_arch.max_level, ws.level);
+                }
+            }
+        }
+    }
+}
+
 bool inspect_architecture_blob(
     std::span<const uint8_t> blob,
     size_t& out_byte_size,
