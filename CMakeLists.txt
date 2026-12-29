@@ -69,13 +69,16 @@ target_link_libraries(opents4_protocol
     PRIVATE opents4_warnings
 )
 
-# Layer 2b: Clean-room Scaleform GFx v15 / SWF parser & UI.package bridge.
+# Layer 2b: Clean-room Scaleform GFx v15 / SWF parser, .gfx->SWF shim, and optional Ruffle host.
+option(OPENTS4_ENABLE_RUFFLE "Link crates/opents4_ruffle staticlib if built" ON)
+
 add_library(opents4_gfx STATIC
     src/gfx/abc_parser.cpp
     src/gfx/compacted_font.cpp
     src/gfx/gfx_movie.cpp
     src/gfx/gfx_sprite_atlas.cpp
     src/gfx/gfx_swf_shim.cpp
+    src/gfx/ruffle_host.cpp
     src/gfx/swf_stream.cpp
 )
 target_include_directories(opents4_gfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -83,6 +86,22 @@ target_link_libraries(opents4_gfx
     PUBLIC opents4_assets opents4_core
     PRIVATE opents4_warnings
 )
+
+set(OPENTS4_RUFFLE_LIB "${CMAKE_CURRENT_SOURCE_DIR}/crates/opents4_ruffle/target/release/libopents4_ruffle.a")
+if(OPENTS4_ENABLE_RUFFLE AND EXISTS "${OPENTS4_RUFFLE_LIB}" AND APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64")
+    message(STATUS "OpenTS4: linking embedded Ruffle staticlib (${OPENTS4_RUFFLE_LIB})")
+    target_compile_definitions(opents4_gfx PUBLIC OPENTS4_WITH_RUFFLE)
+    target_link_libraries(opents4_gfx PUBLIC
+        "${OPENTS4_RUFFLE_LIB}"
+        "-framework Metal"
+        "-framework QuartzCore"
+        "-framework CoreGraphics"
+        "-framework CoreFoundation"
+        "-framework Foundation"
+        "-framework IOKit"
+        "-framework Security"
+    )
+endif()
 
 # Layer 3a: World & spatial subsystems (_zone, _lot, _terrain, _footprints, _pathing).
 add_library(opents4_world STATIC

@@ -2,6 +2,7 @@
 build/
 build_py37/
 cmake-build-*/
+crates/*/target/
 
 # Live read-only probe dumps from user's local TS4 install (never commit)
 probe_output/

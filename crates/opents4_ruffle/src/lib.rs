@@ -1,0 +1,267 @@
+//! Minimal C ABI bridge embedding `ruffle_core` + headless `ruffle_render_wgpu`
+//! so OpenTS4 can execute real The Sims 4 Scaleform `.gfx` movies (rewritten to
+//! standard `FWS` SWF by `src/gfx/gfx_swf_shim.cpp`) and alpha-composite the
+//! rendered RGBA framebuffer over the Metal 3D viewport.
+
+use std::any::Any;
+use std::ffi::{CString, c_char, c_void};
+use std::slice;
+use std::sync::{Arc, Mutex};
+
+use ruffle_common::duration::FloatDuration;
+use ruffle_core::backend::locale::DeterministicLocaleBackend;
+use ruffle_core::context::UpdateContext;
+use ruffle_core::events::{KeyCode, KeyDescriptor, LogicalKey, MouseButton, PlayerEvent};
+use ruffle_core::external::{ExternalInterfaceProvider, Value};
+use ruffle_core::limits::ExecutionLimit;
+use ruffle_core::tag_utils::SwfMovie;
+use ruffle_core::{Player, PlayerBuilder};
+use ruffle_render_wgpu::backend::{
+    WgpuRenderBackend, create_wgpu_instance, request_adapter_and_device,
+};
+use ruffle_render_wgpu::descriptors::Descriptors;
+use ruffle_render_wgpu::target::TextureTarget;
+use ruffle_render_wgpu::wgpu;
+
+/// Callback invoked whenever AS3 executes `ExternalInterface.call(name, ...)`.
+pub type ExternalCallFn =
+    Option<extern "C" fn(userdata: *mut c_void, name: *const c_char, args: *const c_char)>;
+
+struct BridgeExternalProvider {
+    cb: ExternalCallFn,
+    userdata: usize, // Stored as usize so provider stays Send + Sync cleanly
+}
+
+impl ExternalInterfaceProvider for BridgeExternalProvider {
+    fn call_method(&self, _context: &mut UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
+        let joined = args
+            .iter()
+            .map(|v| match v {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
+                Value::Null => "null".to_string(),
+                Value::Undefined => "".to_string(),
+                other => format!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\t");
+        if let Some(cb) = self.cb {
+            if let (Ok(cn), Ok(ca)) = (CString::new(name), CString::new(joined.as_str())) {
+                cb(self.userdata as *mut c_void, cn.as_ptr(), ca.as_ptr());
+            }
+        } else {
+            println!("[Ruffle EI] {name}({joined})");
+        }
+        Value::Undefined
+    }
+
+    fn on_callback_available(&self, _name: &str) {}
+    fn get_id(&self) -> Option<String> {
+        Some("opents4".to_string())
+    }
+}
+
+pub struct OpenTs4RuffleHost {
+    descriptors: Arc<Descriptors>,
+    width: u32,
+    height: u32,
+    ext_cb: ExternalCallFn,
+    ext_userdata: usize,
+    player: Option<Arc<Mutex<Player>>>,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn opents4_ruffle_create(
+    width: u32,
+    height: u32,
+    ext_cb: ExternalCallFn,
+    ext_userdata: *mut c_void,
+) -> *mut OpenTs4RuffleHost {
+    let w = width.max(1);
+    let h = height.max(1);
+    let instance = create_wgpu_instance(
+        wgpu::Backends::all(),
+        wgpu::BackendOptions::default(),
+        None,
+    );
+    let Ok((adapter, device, queue)) = futures::executor::block_on(request_adapter_and_device(
+        wgpu::Backends::all(),
+        &instance,
+        None,
+        wgpu::PowerPreference::HighPerformance,
+    )) else {
+        eprintln!("[opents4_ruffle] Failed to acquire headless wgpu device");
+        return std::ptr::null_mut();
+    };
+    let descriptors = Arc::new(Descriptors::new(instance, adapter, device, queue));
+    let host = Box::new(OpenTs4RuffleHost {
+        descriptors,
+        width: w,
+        height: h,
+        ext_cb,
+        ext_userdata: ext_userdata as usize,
+        player: None,
+    });
+    Box::into_raw(host)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn opents4_ruffle_load_swf(
+    host_ptr: *mut OpenTs4RuffleHost,
+    swf_bytes: *const u8,
+    swf_len: usize,
+) -> bool {
+    if host_ptr.is_null() || swf_bytes.is_null() || swf_len < 8 {
+        return false;
+    }
+    let host = unsafe { &mut *host_ptr };
+    let data = unsafe { slice::from_raw_parts(swf_bytes, swf_len) };
+    let Ok(movie) = SwfMovie::from_data(data, "file:///UI.package/movie.swf".to_string(), None, None)
+    else {
+        eprintln!("[opents4_ruffle] SwfMovie::from_data failed ({swf_len} bytes)");
+        return false;
+    };
+    let Ok(target) = TextureTarget::new(&host.descriptors.device, (host.width, host.height)) else {
+        eprintln!("[opents4_ruffle] TextureTarget::new failed");
+        return false;
+    };
+    let Ok(renderer) = WgpuRenderBackend::new(host.descriptors.clone(), target) else {
+        eprintln!("[opents4_ruffle] WgpuRenderBackend::new failed");
+        return false;
+    };
+    let player = PlayerBuilder::new()
+        .with_renderer(renderer)
+        .with_locale(DeterministicLocaleBackend::default())
+        .with_external_interface(Box::new(BridgeExternalProvider {
+            cb: host.ext_cb,
+            userdata: host.ext_userdata,
+        }))
+        .with_movie(movie)
+        .with_viewport_dimensions(host.width, host.height, 1.0)
+        .with_letterbox(ruffle_core::config::Letterbox::On)
+        .build();
+    // Keep movie active immediately so first frame renders without external play call.
+    player.lock().unwrap().set_is_playing(true);
+    host.player = Some(player);
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn opents4_ruffle_tick(host_ptr: *mut OpenTs4RuffleHost, dt_ms: f64) {
+    if host_ptr.is_null() {
+        return;
+    }
+    let host = unsafe { &mut *host_ptr };
+    if let Some(player) = &host.player {
+        let mut p = player.lock().unwrap();
+        p.tick(FloatDuration::from_millis(dt_ms));
+        let _ = p.preload(&mut ExecutionLimit::exhausted());
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn opents4_ruffle_render_rgba(
+    host_ptr: *mut OpenTs4RuffleHost,
+    out_rgba: *mut u8,
+    out_len: usize,
+) -> bool {
+    if host_ptr.is_null() || out_rgba.is_null() {
+        return false;
+    }
+    let host = unsafe { &mut *host_ptr };
+    let needed = (host.width as usize) * (host.height as usize) * 4;
+    if out_len < needed {
+        return false;
+    }
+    let Some(player) = &host.player else {
+        return false;
+    };
+    let mut p = player.lock().unwrap();
+    p.render();
+    let Some(renderer) =
+        <dyn Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(p.renderer_mut())
+    else {
+        return false;
+    };
+    let Some(img) = renderer.capture_frame() else {
+        return false;
+    };
+    let raw = img.as_raw();
+    if raw.len() != needed {
+        return false;
+    }
+    let dst = unsafe { slice::from_raw_parts_mut(out_rgba, needed) };
+    dst.copy_from_slice(raw);
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn opents4_ruffle_send_mouse(
+    host_ptr: *mut OpenTs4RuffleHost,
+    kind: u32, // 0=move, 1=down, 2=up
+    x: f64,
+    y: f64,
+    button: u32,
+) {
+    if host_ptr.is_null() {
+        return;
+    }
+    let host = unsafe { &mut *host_ptr };
+    let Some(player) = &host.player else {
+        return;
+    };
+    let btn = match button {
+        2 => MouseButton::Right,
+        3 => MouseButton::Middle,
+        _ => MouseButton::Left,
+    };
+    let ev = match kind {
+        0 => PlayerEvent::MouseMove { x, y },
+        1 => PlayerEvent::MouseDown {
+            x,
+            y,
+            button: btn,
+            index: None,
+        },
+        _ => PlayerEvent::MouseUp { x, y, button: btn },
+    };
+    let _ = player.lock().unwrap().handle_event(ev);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn opents4_ruffle_send_key(
+    host_ptr: *mut OpenTs4RuffleHost,
+    kind: u32, // 0=down, 1=up
+    key_code: u32,
+) {
+    if host_ptr.is_null() {
+        return;
+    }
+    let host = unsafe { &mut *host_ptr };
+    let Some(player) = &host.player else {
+        return;
+    };
+    let kd = KeyDescriptor {
+        physical_key: ruffle_core::events::PhysicalKey::Unknown,
+        logical_key: LogicalKey::Character('\0'),
+        key_location: ruffle_core::events::KeyLocation::Standard,
+    };
+    let _ = key_code;
+    let _ = KeyCode::UNKNOWN;
+    let ev = if kind == 0 {
+        PlayerEvent::KeyDown { key: kd }
+    } else {
+        PlayerEvent::KeyUp { key: kd }
+    };
+    let _ = player.lock().unwrap().handle_event(ev);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn opents4_ruffle_destroy(host_ptr: *mut OpenTs4RuffleHost) {
+    if !host_ptr.is_null() {
+        unsafe {
+            drop(Box::from_raw(host_ptr));
+        }
+    }
+}

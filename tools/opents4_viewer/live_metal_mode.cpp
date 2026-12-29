@@ -17,6 +17,7 @@
 #include "audio/audio_engine.hpp"
 #include "gfx/compacted_font.hpp"
 #include "gfx/gfx_swf_shim.hpp"
+#include "gfx/ruffle_host.hpp"
 #include "protocol/live_snapshot.hpp"
 #include "protocol/tcp_line_client.hpp"
 #include "render/camera.hpp"
@@ -117,6 +118,56 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     hud.loading_label = "STARTING... (CLICK OR PRESS ANY KEY TO SKIP)";
     hud.saves = paths.saves;
     render::UiBatch ui_batch;
+
+    // Embedded Ruffle host + ExternalInterface router for real UI.package .gfx movies.
+    gfx::ExternalInterfaceRouter ei_router;
+    gfx::RuffleHost ruffle_host;
+    std::vector<uint8_t> ruffle_rgba;
+    render::GpuTexture ruffle_tex{};
+    bool ruffle_tried_menu = false;
+    bool ruffle_logged_active = false;
+    std::vector<render::UiSpriteDraw> ruffle_sprites;
+    if (ruffle_host.available()) {
+        ei_router.register_command("ui.dialog.respond", [](const std::string& args) {
+            std::cout << "[Ruffle EI] ui.dialog.respond(" << args << ")\n";
+        });
+        ei_router.register_command("ui.dialog.pick_result", [](const std::string& args) {
+            std::cout << "[Ruffle EI] ui.dialog.pick_result(" << args << ")\n";
+        });
+        if (ruffle_host.init(1024, 768, &ei_router)) {
+            std::cout << "[OpenTS4 Ruffle] Headless wgpu/Metal host initialized (1024x768)\n";
+        } else {
+            std::cerr << "[OpenTS4 Ruffle] Failed to init headless wgpu host (using fallback HUD)\n";
+        }
+    }
+
+    auto try_load_ui_movie = [&](uint64_t instance_id, const char* label) -> bool {
+        if (!ruffle_host.available() || app_dir.empty()) return false;
+        assets::DbpfPackage uipkg;
+        std::string uerr;
+        if (!uipkg.open(app_dir + "/Data/Client/UI.package", uerr)) return false;
+        for (const auto& e : uipkg.entries()) {
+            if (e.key.type != gfx::kResourceTypeGfxMovie || e.key.instance != instance_id) continue;
+            std::vector<uint8_t> graw, swf;
+            gfx::GfxShimStats stats{};
+            if (!uipkg.read_entry(e, graw, uerr) ||
+                !gfx::rewrite_gfx_to_swf(graw, swf, stats, uerr)) {
+                std::cerr << "[OpenTS4 Ruffle] Failed to shim " << label << ": " << uerr << '\n';
+                return false;
+            }
+            if (ruffle_host.load_swf(swf)) {
+                std::cout << "[OpenTS4 Ruffle] Loaded real UI.package movie '" << label
+                          << "' (" << swf.size() << " B FWS, stripped=" << stats.exporter_info_stripped
+                          << ", fonts=" << stats.compacted_fonts_rewritten
+                          << ", ext_imgs=" << stats.external_images_seen
+                          << ", sub_imgs=" << stats.sub_images_seen << ")\n";
+                return true;
+            }
+            std::cerr << "[OpenTS4 Ruffle] ruffle_host.load_swf failed for '" << label << "'\n";
+            return false;
+        }
+        return false;
+    };
 
     // Background task handles for non-blocking LoadingInitial and LoadingLot states.
     std::future<std::string> mount_future;
@@ -369,6 +420,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                     audio_engine.play_ui_click();
                 }
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) {
+                if (ruffle_host.active()) {
+                    ruffle_host.send_mouse(1, ev.button.x * (ruffle_host.width() / vw), ev.button.y * (ruffle_host.height() / vh), 1);
+                }
                 const std::string hit = hit_test_hud(hud, ev.button.x, ev.button.y);
                 if (!hit.empty()) {
                     handle_button(hit, now);
@@ -378,9 +432,17 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                     dragging = true;
                 }
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT) {
+                if (ruffle_host.active()) {
+                    ruffle_host.send_mouse(2, ev.button.x * (ruffle_host.width() / vw), ev.button.y * (ruffle_host.height() / vh), 1);
+                }
                 dragging = false;
-            } else if (ev.type == SDL_EVENT_MOUSE_MOTION && dragging) {
-                cam.orbit(-ev.motion.xrel * 0.007f, ev.motion.yrel * 0.007f);
+            } else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+                if (ruffle_host.active()) {
+                    ruffle_host.send_mouse(0, ev.motion.x * (ruffle_host.width() / vw), ev.motion.y * (ruffle_host.height() / vh), 0);
+                }
+                if (dragging) {
+                    cam.orbit(-ev.motion.xrel * 0.007f, ev.motion.yrel * 0.007f);
+                }
             } else if (ev.type == SDL_EVENT_MOUSE_WHEEL && hud.screen != ViewerScreen::Loading) {
                 cam.zoom(-ev.wheel.y * 2.0f);
             }
@@ -425,6 +487,11 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 archives_ready = true;
             }
             if (archives_ready) {
+                if (!ruffle_tried_menu) {
+                    ruffle_tried_menu = true;
+                    // Real pressstart.gfx (I=0xaf319b505e530632) from Data/Client/UI.package.
+                    (void)try_load_ui_movie(0xaf319b505e530632ULL, "pressstart");
+                }
                 if (!opts.save_path.empty()) {
                     begin_lot_load(opts.save_path, live_snap.zone_id);
                 } else {
@@ -633,11 +700,42 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             }
         }
 
-        build_hud_overlay(
-            ui_batch, hud, live_snap, cache.stbl_tips(),
-            cache.resolved_count(), cache.missed_count(), cache.texture_count(),
-            now, vw, vh);
-        gpu.render_frame(active_cam, draws, bg, sun_dir, 0.1f, 600.0f, &ui_batch);
+        // Forward mouse events to active Ruffle UI movie (scaled to 1024x768 canvas).
+        // Composite real Ruffle RGBA framebuffer over Metal when active; fall back to bitmap HUD otherwise.
+        ruffle_sprites.clear();
+        const bool use_ruffle = ruffle_host.active();
+        if (use_ruffle) {
+            ruffle_host.tick(static_cast<double>(dt) * 1000.0);
+            if (ruffle_host.render_rgba(ruffle_rgba)) {
+                gpu.destroy_texture(ruffle_tex);
+                std::string terr;
+                if (gpu.upload_rgba_texture(
+                        ruffle_host.width(), ruffle_host.height(),
+                        ruffle_rgba.data(), false, ruffle_tex, terr)) {
+                    render::UiSpriteDraw sp{};
+                    sp.texture = &ruffle_tex;
+                    sp.x = 0.0f; sp.y = 0.0f; sp.w = vw; sp.h = vh;
+                    sp.u0 = 0.0f; sp.v0 = 0.0f; sp.u1 = 1.0f; sp.v1 = 1.0f;
+                    sp.tint[0] = 1.0f; sp.tint[1] = 1.0f; sp.tint[2] = 1.0f; sp.tint[3] = 1.0f;
+                    ruffle_sprites.push_back(sp);
+                    if (!ruffle_logged_active) {
+                        ruffle_logged_active = true;
+                        std::cout << "[OpenTS4 UI] Compositing real Ruffle RGBA over Metal ("
+                                  << ruffle_host.width() << "x" << ruffle_host.height() << ")\n";
+                    }
+                }
+            }
+        }
+
+        if (!ruffle_sprites.empty()) {
+            gpu.render_frame(active_cam, draws, bg, sun_dir, 0.1f, 600.0f, nullptr, ruffle_sprites);
+        } else {
+            build_hud_overlay(
+                ui_batch, hud, live_snap, cache.stbl_tips(),
+                cache.resolved_count(), cache.missed_count(), cache.texture_count(),
+                now, vw, vh);
+            gpu.render_frame(active_cam, draws, bg, sun_dir, 0.1f, 600.0f, &ui_batch);
+        }
 
         if (now - last_title_ms > 400) {
             last_title_ms = now;
@@ -650,6 +748,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     }
 
     audio_engine.shutdown();
+    gpu.destroy_texture(ruffle_tex);
+    ruffle_host.shutdown();
     gpu.destroy_mesh(arch_wall_mesh);
     gpu.destroy_mesh(arch_floor_mesh);
     cache.shutdown(gpu);
