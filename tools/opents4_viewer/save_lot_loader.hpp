@@ -28,6 +28,8 @@ struct LoadedSaveLot {
     size_t wall_tris = 0;
     size_t floor_tris = 0;
     uint32_t venue_id = 0; // Real venue type ID from LDNB v3 'venue' (0xe6bbd7de)
+    int64_t funds = 0;     // Real household Simoleons from SaveGameData (0x0000000D)
+    std::string household_name;
     float obj_min_x = 0.0f, obj_max_x = 0.0f;
     float obj_min_z = 0.0f, obj_max_z = 0.0f;
     float center_x = 0.0f;

@@ -134,12 +134,15 @@ std::vector<uint8_t> sanitize_define_sprite(std::span<const uint8_t> payload, ui
         const auto sub = payload.subspan(pos, len);
         if (is_invalid_scaleform_place3(tag, sub)) {
             ++stripped_out;
-        } else if ((tag == 26u || tag == 70u) && sub.size() > 16 &&
-                   std::search(sub.begin(), sub.end(),
-                               std::string_view("mcRetailOverlay").begin(),
-                               std::string_view("mcRetailOverlay").end()) != sub.end()) {
-            // Hide the design-time Retail overlay (#9,999,999) sitting over BuildBuySimoleonWallet
-            // on residential lots while keeping the parent WalletOverlay clip non-null.
+        } else if ((tag == 26u || tag == 70u) && sub.size() > 14 &&
+                   (std::search(sub.begin(), sub.end(),
+                                std::string_view("mcRetailOverlay").begin(),
+                                std::string_view("mcRetailOverlay").end()) != sub.end() ||
+                    std::search(sub.begin(), sub.end(),
+                                std::string_view("mcInfinity").begin(),
+                                std::string_view("mcInfinity").end()) != sub.end())) {
+            // Hide design-time Retail overlay (#9,999,999) and free-build infinity icon
+            // overlapping BuildBuySimoleonWallet on residential lots.
             ++stripped_out;
         } else {
             write_tag(out, tag, sub);
@@ -283,18 +286,26 @@ bool rewrite_gfx_to_swf(
             }
         } else if (tag == 70u && is_invalid_scaleform_place3(tag, payload)) {
             ++stats_out.tags_copied; // Dropped invalid Scaleform-only PlaceObject3
+        } else if (tag == 26u && payload.size() > 16 &&
+                   std::search(payload.begin(), payload.end(),
+                               std::string_view("btnVenueFundsTransfer").begin(),
+                               std::string_view("btnVenueFundsTransfer").end()) != payload.end()) {
+            // Hide the Retail/Business funds-transfer button overlapping BuildBuySimoleonWallet.
+            ++stats_out.tags_copied;
         } else if (tag == 39u) { // DefineSprite -> sanitize nested PlaceObject3 sub-tags
             uint32_t dummy = 0;
             const auto clean = sanitize_define_sprite(payload, dummy);
             write_tag(swf_out, tag, clean);
             ++stats_out.tags_copied;
-        } else if (tag == 82u) { // DoABC2 -> guard cyclic $cinit & UNKNOWN widgets, copy, then bootstrap
+        } else if (tag == 82u) { // DoABC2 -> guard cyclic $cinit, UNKNOWN widgets & mcControllerHighlight
             const bool need_cinit = contains_ascii(payload, "UnfinishedBusinessAspirationUpdate");
             const bool need_comm = contains_ascii(payload, "CommunicationManager");
-            if (need_cinit || need_comm) {
+            const bool need_hl = contains_ascii(payload, "FindControllerHighlight");
+            if (need_cinit || need_comm || need_hl) {
                 std::vector<uint8_t> patched(payload.begin(), payload.end());
                 if (need_cinit) (void)patch_gameplay_state_cinit_guard(patched);
                 if (need_comm) (void)patch_comm_mgr_unknown_widget_guard(patched);
+                if (need_hl) (void)patch_highlight_extension_guard(patched);
                 write_tag(swf_out, tag, patched);
             } else {
                 write_tag(swf_out, tag, payload);

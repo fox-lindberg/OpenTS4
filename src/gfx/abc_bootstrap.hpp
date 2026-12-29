@@ -33,4 +33,10 @@ uint32_t patch_gameplay_state_cinit_guard(std::vector<uint8_t>& doabc2_payload);
 // AddMessageListener silently drops every listener (including UpdateHouseholdMoney).
 uint32_t patch_comm_mgr_unknown_widget_guard(std::vector<uint8_t>& doabc2_payload);
 
+// Surgical in-place patch (same byte length, zero offset shifts) in static
+// HighlightExtension.FindControllerHighlight(): returns null immediately so
+// sealed Button subclasses missing console-only `mcControllerHighlight` never
+// throw ReferenceError #1069 across siminfotray / siminfomotivepanel.
+uint32_t patch_highlight_extension_guard(std::vector<uint8_t>& doabc2_payload);
+
 } // namespace opents4::gfx

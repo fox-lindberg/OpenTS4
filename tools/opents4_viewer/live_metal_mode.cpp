@@ -514,7 +514,10 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 if (opts.connect_port <= 0 || live_snap.lot_objects.empty()) {
                     live_snap.lot_objects = std::move(loaded.objects);
                     live_snap.zone_id = loaded.zone_id;
-                    if (live_snap.household_name.empty()) {
+                    if (loaded.funds > 0) live_snap.funds = loaded.funds;
+                    if (!loaded.household_name.empty()) {
+                        live_snap.household_name = loaded.household_name;
+                    } else if (live_snap.household_name.empty()) {
                         live_snap.household_name = std::filesystem::path(pending_save_path).stem().string();
                     }
                 }
@@ -522,6 +525,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 cam.distance = 36.0f;
                 framed_lot = true;
                 std::cout << "[OpenTS4 LDNB] Loaded zone=0x" << std::hex << loaded.zone_id << std::dec
+                          << " hh='" << live_snap.household_name << "' funds=" << live_snap.funds
                           << " " << static_cast<int>(loaded.width) << "x"
                           << static_cast<int>(loaded.depth) << "x" << static_cast<int>(loaded.num_levels)
                           << " floors=" << lot_arch.floors.size() << " (" << loaded.floor_tris << " tris)"

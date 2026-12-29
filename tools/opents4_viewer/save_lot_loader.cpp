@@ -217,6 +217,51 @@ LoadedSaveLot load_lot_from_save(const std::string& save_path, uint64_t target_z
         }
     }
 
+    // 3. Extract real household Simoleons & name from SaveGameData (0x0000000D, field 5 = HouseholdData).
+    for (const auto& e : spkg.entries()) {
+        if (e.key.type != 0x0000000Du) continue;
+        std::vector<uint8_t> sraw;
+        std::string serr;
+        if (!spkg.read_entry(e, sraw, serr)) break;
+        protocol::ProtoReader sr(sraw);
+        protocol::ProtoField sf;
+        int64_t best_money = 0;
+        std::string best_name;
+        bool matched_zone = false;
+        while (sr.read_next(sf, serr)) {
+            if (sf.field_number != 5 || sf.wire_type != protocol::WireType::LengthDelimited) continue;
+            protocol::ProtoReader hr(sf.bytes);
+            protocol::ProtoField hf;
+            uint64_t home_zone = 0;
+            int64_t money = 0;
+            std::string name;
+            while (hr.read_next(hf, serr)) {
+                if (hf.field_number == 3 && hf.wire_type == protocol::WireType::LengthDelimited) {
+                    name.assign(reinterpret_cast<const char*>(hf.bytes.data()), hf.bytes.size());
+                } else if (hf.field_number == 4 && hf.wire_type == protocol::WireType::Fixed64) {
+                    home_zone = hf.fixed64_value;
+                } else if (hf.field_number == 5 && hf.wire_type == protocol::WireType::Varint) {
+                    money = static_cast<int64_t>(hf.varint_value);
+                }
+            }
+            if (home_zone != 0 && home_zone == out.zone_id) {
+                out.funds = money;
+                out.household_name = std::move(name);
+                matched_zone = true;
+                break;
+            }
+            if (!name.empty() && money > best_money) {
+                best_money = money;
+                best_name = std::move(name);
+            }
+        }
+        if (!matched_zone && best_money > 0) {
+            out.funds = best_money;
+            out.household_name = std::move(best_name);
+        }
+        break;
+    }
+
     out.ok = !out.objects.empty() || !out.architecture.floors.empty() || !out.architecture.walls.empty();
     if (!out.ok && out.error.empty()) {
         out.error = "Selected save zone contained no renderable lot data";
