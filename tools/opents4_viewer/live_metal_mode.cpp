@@ -246,6 +246,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             // VenueInfo slots parsed by OlympusObject.ParseObject() (no allowsSmallBusiness slot).
             return gfx::EiValue::from_object("venueType=0;venueFlags=0;isFulfilled=true");
         }
+        if (svc == "BBGetVenueRequirements") {
+            return gfx::EiValue::from_object("isFulfilled=true;isLotFulfilled=true;currentTier=0");
+        }
         if (svc == "SetTextFieldInput" || svc == "MarkElementVisibility" || svc == "LoadUISettingsFromFile") {
             return gfx::EiValue::undefined();
         }

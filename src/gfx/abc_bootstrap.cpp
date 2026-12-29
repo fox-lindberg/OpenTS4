@@ -363,4 +363,295 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     return out;
 }
 
+namespace {
+
+bool read_u30(const uint8_t* data, size_t size, size_t& pos, uint32_t& out) noexcept {
+    uint32_t val = 0;
+    uint32_t shift = 0;
+    for (int i = 0; i < 5; ++i) {
+        if (pos >= size) return false;
+        const uint8_t b = data[pos++];
+        val |= static_cast<uint32_t>(b & 0x7Fu) << shift;
+        if ((b & 0x80u) == 0) {
+            out = val;
+            return true;
+        }
+        shift += 7u;
+    }
+    return false;
+}
+
+bool skip_traits(const uint8_t* data, size_t size, size_t& pos) noexcept {
+    uint32_t tc = 0;
+    if (!read_u30(data, size, pos, tc)) return false;
+    for (uint32_t i = 0; i < tc; ++i) {
+        uint32_t nm = 0;
+        if (!read_u30(data, size, pos, nm) || pos >= size) return false;
+        const uint8_t kd = data[pos++];
+        const uint8_t k = kd & 0x0Fu;
+        uint32_t a = 0, b = 0, c = 0;
+        if (k == 0 || k == 6) {
+            if (!read_u30(data, size, pos, a) || !read_u30(data, size, pos, b) || !read_u30(data, size, pos, c))
+                return false;
+            if (c != 0) {
+                if (pos >= size) return false;
+                ++pos;
+            }
+        } else if (k == 1 || k == 2 || k == 3 || k == 4 || k == 5) {
+            if (!read_u30(data, size, pos, a) || !read_u30(data, size, pos, b)) return false;
+        } else {
+            return false;
+        }
+        if (((kd >> 4) & 0x04u) != 0) {
+            uint32_t mc = 0;
+            if (!read_u30(data, size, pos, mc)) return false;
+            for (uint32_t m = 0; m < mc; ++m) {
+                if (!read_u30(data, size, pos, a)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+uint32_t patch_gameplay_state_cinit_guard(std::vector<uint8_t>& doabc2_payload) {
+    if (doabc2_payload.size() < 16) return 0;
+    // Skip flags(u32) + NUL-terminated ABC name.
+    size_t abc_start = 4;
+    while (abc_start < doabc2_payload.size() && doabc2_payload[abc_start] != 0) ++abc_start;
+    if (abc_start >= doabc2_payload.size()) return 0;
+    ++abc_start;
+
+    const uint8_t* data = doabc2_payload.data();
+    const size_t size = doabc2_payload.size();
+    size_t p = abc_start + 4; // minor, major
+
+    uint32_t cnt = 0, tmp = 0;
+    // ints, uints
+    for (int t = 0; t < 2; ++t) {
+        if (!read_u30(data, size, p, cnt)) return 0;
+        for (uint32_t i = 1; i < cnt; ++i) {
+            if (!read_u30(data, size, p, tmp)) return 0;
+        }
+    }
+    // doubles
+    if (!read_u30(data, size, p, cnt)) return 0;
+    if (cnt > 1) p += static_cast<size_t>(cnt - 1) * 8u;
+    if (p > size) return 0;
+    // strings
+    if (!read_u30(data, size, p, cnt)) return 0;
+    std::vector<std::string> strs;
+    strs.reserve(cnt);
+    strs.emplace_back();
+    for (uint32_t i = 1; i < cnt; ++i) {
+        uint32_t slen = 0;
+        if (!read_u30(data, size, p, slen) || p + slen > size) return 0;
+        strs.emplace_back(reinterpret_cast<const char*>(data + p), slen);
+        p += slen;
+    }
+    // namespaces
+    if (!read_u30(data, size, p, cnt)) return 0;
+    std::vector<uint32_t> ns_str;
+    ns_str.reserve(cnt);
+    ns_str.push_back(0);
+    for (uint32_t i = 1; i < cnt; ++i) {
+        if (p >= size) return 0;
+        ++p; // kind
+        uint32_t si = 0;
+        if (!read_u30(data, size, p, si)) return 0;
+        ns_str.push_back(si);
+    }
+    // ns_sets
+    if (!read_u30(data, size, p, cnt)) return 0;
+    for (uint32_t i = 1; i < cnt; ++i) {
+        uint32_t sc = 0;
+        if (!read_u30(data, size, p, sc)) return 0;
+        for (uint32_t j = 0; j < sc; ++j) {
+            if (!read_u30(data, size, p, tmp)) return 0;
+        }
+    }
+    // multinames
+    if (!read_u30(data, size, p, cnt)) return 0;
+    std::vector<std::string> mns;
+    mns.reserve(cnt);
+    mns.emplace_back();
+    for (uint32_t i = 1; i < cnt; ++i) {
+        if (p >= size) return 0;
+        const uint8_t k = data[p++];
+        if (k == 0x07 || k == 0x0D) {
+            uint32_t nsi = 0, ni = 0;
+            if (!read_u30(data, size, p, nsi) || !read_u30(data, size, p, ni)) return 0;
+            const std::string& ns = (nsi < ns_str.size() && ns_str[nsi] < strs.size()) ? strs[ns_str[nsi]] : std::string{};
+            const std::string& nm = (ni < strs.size()) ? strs[ni] : std::string{};
+            mns.push_back(ns.empty() ? nm : (ns + "::" + nm));
+        } else if (k == 0x0F || k == 0x10) {
+            uint32_t ni = 0;
+            if (!read_u30(data, size, p, ni)) return 0;
+            mns.push_back((ni < strs.size()) ? strs[ni] : std::string{});
+        } else if (k == 0x11 || k == 0x12) {
+            mns.emplace_back();
+        } else if (k == 0x09 || k == 0x0E) {
+            uint32_t ni = 0, nss = 0;
+            if (!read_u30(data, size, p, ni) || !read_u30(data, size, p, nss)) return 0;
+            mns.push_back((ni < strs.size()) ? strs[ni] : std::string{});
+        } else if (k == 0x1B || k == 0x1C) {
+            if (!read_u30(data, size, p, tmp)) return 0;
+            mns.emplace_back();
+        } else if (k == 0x1D) {
+            uint32_t mi = 0, tc = 0;
+            if (!read_u30(data, size, p, mi) || !read_u30(data, size, p, tc)) return 0;
+            for (uint32_t j = 0; j < tc; ++j) {
+                if (!read_u30(data, size, p, tmp)) return 0;
+            }
+            mns.emplace_back();
+        } else {
+            return 0;
+        }
+    }
+    // method_info
+    if (!read_u30(data, size, p, cnt)) return 0;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        uint32_t pc = 0;
+        if (!read_u30(data, size, p, pc) || !read_u30(data, size, p, tmp)) return 0;
+        for (uint32_t j = 0; j < pc; ++j) {
+            if (!read_u30(data, size, p, tmp)) return 0;
+        }
+        if (!read_u30(data, size, p, tmp) || p >= size) return 0;
+        const uint8_t fl = data[p++];
+        if ((fl & 0x08u) != 0) {
+            uint32_t oc = 0;
+            if (!read_u30(data, size, p, oc)) return 0;
+            for (uint32_t j = 0; j < oc; ++j) {
+                if (!read_u30(data, size, p, tmp) || p >= size) return 0;
+                ++p;
+            }
+        }
+        if ((fl & 0x80u) != 0) {
+            for (uint32_t j = 0; j < pc; ++j) {
+                if (!read_u30(data, size, p, tmp)) return 0;
+            }
+        }
+    }
+    // metadata
+    if (!read_u30(data, size, p, cnt)) return 0;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        uint32_t ic = 0;
+        if (!read_u30(data, size, p, tmp) || !read_u30(data, size, p, ic)) return 0;
+        for (uint32_t j = 0; j < ic; ++j) {
+            if (!read_u30(data, size, p, tmp) || !read_u30(data, size, p, tmp)) return 0;
+        }
+    }
+    // instances: find UnfinishedBusinessAspirationUpdate::ParseObject method_idx
+    if (!read_u30(data, size, p, cnt)) return 0;
+    uint32_t target_method = UINT32_MAX;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        uint32_t nm = 0, sn = 0, ic = 0, iinit = 0;
+        if (!read_u30(data, size, p, nm) || !read_u30(data, size, p, sn) || p >= size) return 0;
+        const uint8_t fl = data[p++];
+        if ((fl & 0x08u) != 0 && !read_u30(data, size, p, tmp)) return 0;
+        if (!read_u30(data, size, p, ic)) return 0;
+        for (uint32_t j = 0; j < ic; ++j) {
+            if (!read_u30(data, size, p, tmp)) return 0;
+        }
+        if (!read_u30(data, size, p, iinit)) return 0;
+        const bool is_target = (nm < mns.size() && mns[nm] == "gamedata.Gameplay.shared::UnfinishedBusinessAspirationUpdate");
+        uint32_t tc = 0;
+        if (!read_u30(data, size, p, tc)) return 0;
+        for (uint32_t t = 0; t < tc; ++t) {
+            uint32_t tnm = 0;
+            if (!read_u30(data, size, p, tnm) || p >= size) return 0;
+            const uint8_t kd = data[p++];
+            const uint8_t k = kd & 0x0Fu;
+            uint32_t a = 0, b = 0, c = 0;
+            if (k == 0 || k == 6) {
+                if (!read_u30(data, size, p, a) || !read_u30(data, size, p, b) || !read_u30(data, size, p, c)) return 0;
+                if (c != 0) { if (p >= size) return 0; ++p; }
+            } else if (k == 1 || k == 2 || k == 3) {
+                if (!read_u30(data, size, p, a) || !read_u30(data, size, p, b)) return 0;
+                if (is_target && tnm < mns.size() && mns[tnm] == "ParseObject") {
+                    target_method = b;
+                }
+            } else if (k == 4 || k == 5) {
+                if (!read_u30(data, size, p, a) || !read_u30(data, size, p, b)) return 0;
+            } else {
+                return 0;
+            }
+            if (((kd >> 4) & 0x04u) != 0) {
+                uint32_t mc = 0;
+                if (!read_u30(data, size, p, mc)) return 0;
+                for (uint32_t m = 0; m < mc; ++m) {
+                    if (!read_u30(data, size, p, a)) return 0;
+                }
+            }
+        }
+    }
+    if (target_method == UINT32_MAX) return 0;
+    // classes
+    for (uint32_t i = 0; i < cnt; ++i) {
+        if (!read_u30(data, size, p, tmp) || !skip_traits(data, size, p)) return 0;
+    }
+    // scripts
+    if (!read_u30(data, size, p, cnt)) return 0;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        if (!read_u30(data, size, p, tmp) || !skip_traits(data, size, p)) return 0;
+    }
+    // method bodies: patch the single cyclic GetAspirationObjectiveInfos(this.objectives) call
+    if (!read_u30(data, size, p, cnt)) return 0;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        uint32_t mi = 0, clen = 0, ec = 0;
+        if (!read_u30(data, size, p, mi)) return 0;
+        for (int s = 0; s < 4; ++s) {
+            if (!read_u30(data, size, p, tmp)) return 0;
+        }
+        if (!read_u30(data, size, p, clen) || p + clen > size) return 0;
+        if (mi == target_method) {
+            const size_t code_start = p;
+            const size_t code_end = p + clen;
+            size_t q = code_start;
+            while (q + 8 < code_end) {
+                // Match: getlex(0x60) GameplayStateData, getlocal_0(0xD0),
+                //        getproperty(0x66) objectives, callproperty(0x46) GetAspirationObjectiveInfos(1)
+                if (data[q] == 0x60) {
+                    size_t r = q + 1;
+                    uint32_t mn_cls = 0;
+                    if (read_u30(data, code_end, r, mn_cls) &&
+                        mn_cls < mns.size() &&
+                        mns[mn_cls] == "gamedata.Gameplay.shared::GameplayStateData" &&
+                        r + 2 < code_end && data[r] == 0xD0 && data[r + 1] == 0x66) {
+                        r += 2;
+                        uint32_t mn_obj = 0, mn_fn = 0, argc = 0;
+                        if (read_u30(data, code_end, r, mn_obj) &&
+                            mn_obj < mns.size() && mns[mn_obj] == "objectives" &&
+                            r < code_end && data[r] == 0x46) {
+                            ++r;
+                            if (read_u30(data, code_end, r, mn_fn) &&
+                                read_u30(data, code_end, r, argc) &&
+                                argc == 1 &&
+                                mn_fn < mns.size() &&
+                                mns[mn_fn] == "GetAspirationObjectiveInfos") {
+                                // Replace exact range [q, r) with pushnull (0x20) + nop (0x02) padding.
+                                doabc2_payload[q] = 0x20;
+                                for (size_t z = q + 1; z < r; ++z) doabc2_payload[z] = 0x02;
+                                return 1;
+                            }
+                        }
+                    }
+                }
+                ++q;
+            }
+            return 0;
+        }
+        p += clen;
+        if (!read_u30(data, size, p, ec)) return 0;
+        for (uint32_t j = 0; j < ec; ++j) {
+            for (int f = 0; f < 5; ++f) {
+                if (!read_u30(data, size, p, tmp)) return 0;
+            }
+        }
+        if (!skip_traits(data, size, p)) return 0;
+    }
+    return 0;
+}
+
 } // namespace opents4::gfx

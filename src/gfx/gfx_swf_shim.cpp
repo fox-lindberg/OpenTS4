@@ -281,8 +281,14 @@ bool rewrite_gfx_to_swf(
             const auto clean = sanitize_define_sprite(payload, dummy);
             write_tag(swf_out, tag, clean);
             ++stats_out.tags_copied;
-        } else if (tag == 82u) { // DoABC2 -> copy, then inject eager static-delegate bootstrap
-            write_tag(swf_out, tag, payload);
+        } else if (tag == 82u) { // DoABC2 -> guard cyclic $cinit, copy, then inject eager bootstrap
+            if (contains_ascii(payload, "UnfinishedBusinessAspirationUpdate")) {
+                std::vector<uint8_t> patched(payload.begin(), payload.end());
+                (void)patch_gameplay_state_cinit_guard(patched);
+                write_tag(swf_out, tag, patched);
+            } else {
+                write_tag(swf_out, tag, payload);
+            }
             ++stats_out.tags_copied;
             if (!injected_olympus_bootstrap) {
                 const bool has_loc = contains_ascii(payload, "sGetLocalizedStringFunc");

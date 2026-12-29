@@ -20,4 +20,11 @@ namespace opents4::gfx {
     bool install_tuning_tags
 );
 
+// Surgical in-place patch (same byte length, zero offset shifts) preventing
+// UnfinishedBusinessAspirationUpdate.ParseObject() from calling back into
+// GameplayStateData.GetAspirationObjectiveInfos() mid-GameplayStateData$cinit(),
+// which throws AVM2 TypeError #1009 in Ruffle and leaves GameplayStateData null.
+// Returns the number of call sites patched (0 or 1).
+uint32_t patch_gameplay_state_cinit_guard(std::vector<uint8_t>& doabc2_payload);
+
 } // namespace opents4::gfx
