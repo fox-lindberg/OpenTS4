@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include "gfx/compacted_font.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -24,6 +26,7 @@ namespace opents4::gfx {
 struct GfxShimStats {
     uint32_t exporter_info_stripped = 0;
     uint32_t background_stripped = 0;
+    uint32_t imports_stripped = 0;
     uint32_t compacted_fonts_rewritten = 0;
     uint32_t external_images_seen = 0;
     uint32_t external_images_resolved = 0;
@@ -46,14 +49,16 @@ using DdsAtlasResolver = std::function<bool(
 // Rewrite an uncompressed Scaleform GFX movie into standard uncompressed SWF (FWS)
 // bytes ready to be handed to a Ruffle AVM2 runtime. When `resolver` is provided,
 // DefineExternalImage2 (1009) + DefineSubImage (1008) tags are cropped and emitted
-// as standard SWF DefineBitsLossless2 (tag 36) bitmaps.
+// as standard SWF DefineBitsLossless2 (tag 36) bitmaps. When `shared_fonts` is
+// non-empty, each font is injected as a DefineFont3 (tag 75) stub before frame 1.
 [[nodiscard]] bool rewrite_gfx_to_swf(
     std::span<const uint8_t> gfx_bytes,
     std::vector<uint8_t>& swf_out,
     GfxShimStats& stats_out,
     std::string& error,
     const DdsAtlasResolver& resolver = {},
-    bool strip_background = true
+    bool strip_background = true,
+    const std::vector<CompactedFontEntry>* shared_fonts = nullptr
 );
 
 // Dispatches ExternalInterface calls from UI.package AS3 bytecode to OpenTS4.

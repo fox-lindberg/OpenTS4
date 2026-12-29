@@ -108,7 +108,8 @@ bool rewrite_gfx_to_swf(
     GfxShimStats& stats_out,
     std::string& error,
     const DdsAtlasResolver& resolver,
-    bool strip_background
+    bool strip_background,
+    const std::vector<CompactedFontEntry>* shared_fonts
 ) {
     swf_out.clear();
     stats_out = {};
@@ -137,6 +138,7 @@ bool rewrite_gfx_to_swf(
     pos = hdr_end;
 
     std::unordered_map<uint16_t, CachedAtlas> atlases;
+    bool injected_shared_fonts = false;
 
     while (pos + 2 <= gfx_bytes.size()) {
         const uint16_t th = read_u16_le(gfx_bytes.data() + pos);
@@ -159,6 +161,16 @@ bool rewrite_gfx_to_swf(
 
         if (tag == 1000u) { // ExporterInfo -> strip
             ++stats_out.exporter_info_stripped;
+        } else if (tag == 71u) { // ImportAssets2 -> strip so Ruffle doesn't stall root timeline
+            ++stats_out.imports_stripped;
+            if (!injected_shared_fonts && shared_fonts && !shared_fonts->empty()) {
+                injected_shared_fonts = true;
+                for (const auto& fe : *shared_fonts) {
+                    const auto df3 = build_define_font3_stub(fe);
+                    write_tag(swf_out, kTagDefineFont3, df3);
+                    ++stats_out.compacted_fonts_rewritten;
+                }
+            }
         } else if (tag == 9u && strip_background) { // SetBackgroundColor -> strip for transparent stage
             ++stats_out.background_stripped;
         } else if (tag == kTagDefineCompactedFont && len >= 3) {

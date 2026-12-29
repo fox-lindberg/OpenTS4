@@ -119,7 +119,6 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     hud.screen = ViewerScreen::Loading;
     hud.loading_label = "STARTING... (CLICK OR PRESS ANY KEY TO SKIP)";
     hud.saves = paths.saves;
-    render::UiBatch ui_batch;
 
     // Embedded Ruffle host + ExternalInterface router for real UI.package .gfx movies.
     gfx::ExternalInterfaceRouter ei_router;
@@ -129,8 +128,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     bool ruffle_tried_menu = false;
     bool ruffle_logged_active = false;
     bool ruffle_logged_stats = false;
-    bool ruffle_enabled = true; // Press R to toggle Ruffle overlay on/off
-    bool ruffle_frame_uniform = false;
+    std::vector<gfx::CompactedFontEntry> shared_fonts;
     std::vector<render::UiSpriteDraw> ruffle_sprites;
     if (ruffle_host.available()) {
         ei_router.register_command("ui.dialog.respond", [](const std::string& args) {
@@ -179,16 +177,16 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             std::vector<uint8_t> graw, swf;
             gfx::GfxShimStats stats{};
             if (!uipkg.read_entry(e, graw, uerr) ||
-                !gfx::rewrite_gfx_to_swf(graw, swf, stats, uerr, dds_resolver, true)) {
+                !gfx::rewrite_gfx_to_swf(graw, swf, stats, uerr, dds_resolver, true, &shared_fonts)) {
                 std::cerr << "[OpenTS4 Ruffle] Failed to shim " << label << ": " << uerr << '\n';
                 return false;
             }
             if (ruffle_host.load_swf(swf)) {
                 ruffle_logged_stats = false;
-                ruffle_frame_uniform = false;
                 std::cout << "[OpenTS4 Ruffle] Loaded real UI.package movie '" << label
                           << "' (" << swf.size() << " B FWS, stripped=" << stats.exporter_info_stripped
                           << ", bg_stripped=" << stats.background_stripped
+                          << ", imports_stripped=" << stats.imports_stripped
                           << ", fonts=" << stats.compacted_fonts_rewritten
                           << ", ext=" << stats.external_images_resolved << "/" << stats.external_images_seen
                           << ", sub_tag36=" << stats.sub_images_emitted << "/" << stats.sub_images_seen << ")\n";
@@ -432,10 +430,6 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                     }
                     audio_engine.play_ui_click();
                 } else if (k == SDLK_F) hud.show_wire = !hud.show_wire;
-                else if (k == SDLK_R) {
-                    ruffle_enabled = !ruffle_enabled;
-                    std::cout << "[OpenTS4 UI] Ruffle overlay " << (ruffle_enabled ? "ON" : "OFF (native HUD)") << '\n';
-                }
                 else if (k == SDLK_B) hud.cull_backfaces = !hud.cull_backfaces;
                 else if (k == SDLK_G) hud.show_ground = !hud.show_ground;
                 else if (k == SDLK_PAGEUP) hud.max_floor_level = (hud.max_floor_level >= 5) ? 99 : (hud.max_floor_level + 1);
@@ -501,16 +495,15 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                             if (e.key.type == gfx::kResourceTypeGfxMovie &&
                                 e.key.instance == gfx::kSharedFontMovieInstance) {
                                 std::vector<uint8_t> fraw;
-                                std::vector<gfx::CompactedFontEntry> fonts;
                                 if (uipkg.read_entry(e, fraw, uerr) &&
-                                    gfx::parse_compacted_fonts(fraw, fonts, uerr)) {
+                                    gfx::parse_compacted_fonts(fraw, shared_fonts, uerr)) {
                                     size_t mapped = 0;
                                     bool has_sym = false;
-                                    for (const auto& fe : fonts) {
+                                    for (const auto& fe : shared_fonts) {
                                         if (fe.is_symbol_font) has_sym = true;
                                         else if (!fe.substitute_ttf_path.empty()) ++mapped;
                                     }
-                                    std::cout << "[OpenTS4 UI] Shared fonts: " << fonts.size()
+                                    std::cout << "[OpenTS4 UI] Shared fonts: " << shared_fonts.size()
                                               << " parsed (" << mapped << " TTF substitutes, symbols="
                                               << (has_sym ? "DefineFont3" : "missing") << ")\n";
                                 }
@@ -735,62 +728,45 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             }
         }
 
-        // Composite real Ruffle RGBA framebuffer over Metal when active and non-uniform;
-        // press R to toggle, or auto-fallback to native hud_overlay if a frame is completely blank/white.
+        // Always composite real Ruffle RGBA framebuffer over Metal viewport (no native shim UI fallback).
         ruffle_sprites.clear();
-        const bool use_ruffle = ruffle_enabled && ruffle_host.active();
-        if (use_ruffle) {
+        if (ruffle_host.active()) {
             ruffle_host.tick(static_cast<double>(dt) * 1000.0);
             if (ruffle_host.render_rgba(ruffle_rgba) && ruffle_rgba.size() >= 4) {
                 if (!ruffle_logged_stats) {
                     ruffle_logged_stats = true;
                     const size_t n_px = ruffle_rgba.size() / 4u;
                     size_t non_trans = 0, non_white = 0;
-                    const uint32_t first_px = *reinterpret_cast<const uint32_t*>(ruffle_rgba.data());
-                    bool all_same = true;
                     for (size_t i = 0; i < n_px; ++i) {
                         const uint8_t* p = ruffle_rgba.data() + i * 4u;
                         if (p[3] > 0) ++non_trans;
                         if (!(p[0] == 255 && p[1] == 255 && p[2] == 255)) ++non_white;
-                        if (all_same && *reinterpret_cast<const uint32_t*>(p) != first_px) all_same = false;
                     }
-                    ruffle_frame_uniform = all_same;
                     std::cout << "[OpenTS4 Ruffle] frame stats: non_transparent="
                               << (100.0 * non_trans / n_px) << "% non_white="
-                              << (100.0 * non_white / n_px) << "% uniform="
-                              << (all_same ? "YES (falling back to native HUD)" : "NO") << '\n';
+                              << (100.0 * non_white / n_px) << "%\n";
                 }
-                if (!ruffle_frame_uniform) {
-                    gpu.destroy_texture(ruffle_tex);
-                    std::string terr;
-                    if (gpu.upload_rgba_texture(
-                            ruffle_host.width(), ruffle_host.height(),
-                            ruffle_rgba.data(), false, ruffle_tex, terr)) {
-                        render::UiSpriteDraw sp{};
-                        sp.texture = &ruffle_tex;
-                        sp.x = 0.0f; sp.y = 0.0f; sp.w = vw; sp.h = vh;
-                        sp.u0 = 0.0f; sp.v0 = 0.0f; sp.u1 = 1.0f; sp.v1 = 1.0f;
-                        sp.tint[0] = 1.0f; sp.tint[1] = 1.0f; sp.tint[2] = 1.0f; sp.tint[3] = 1.0f;
-                        ruffle_sprites.push_back(sp);
-                        if (!ruffle_logged_active) {
-                            ruffle_logged_active = true;
-                            std::cout << "[OpenTS4 UI] Compositing real Ruffle RGBA over Metal ("
-                                      << ruffle_host.width() << "x" << ruffle_host.height() << ")\n";
-                        }
+                gpu.destroy_texture(ruffle_tex);
+                std::string terr;
+                if (gpu.upload_rgba_texture(
+                        ruffle_host.width(), ruffle_host.height(),
+                        ruffle_rgba.data(), false, ruffle_tex, terr)) {
+                    render::UiSpriteDraw sp{};
+                    sp.texture = &ruffle_tex;
+                    sp.x = 0.0f; sp.y = 0.0f; sp.w = vw; sp.h = vh;
+                    sp.u0 = 0.0f; sp.v0 = 0.0f; sp.u1 = 1.0f; sp.v1 = 1.0f;
+                    sp.tint[0] = 1.0f; sp.tint[1] = 1.0f; sp.tint[2] = 1.0f; sp.tint[3] = 1.0f;
+                    ruffle_sprites.push_back(sp);
+                    if (!ruffle_logged_active) {
+                        ruffle_logged_active = true;
+                        std::cout << "[OpenTS4 UI] Compositing real Ruffle RGBA over Metal ("
+                                  << ruffle_host.width() << "x" << ruffle_host.height() << ")\n";
                     }
                 }
             }
         }
 
-        if (!ruffle_sprites.empty()) {
-            gpu.render_frame(active_cam, draws, bg, sun_dir, 0.1f, 600.0f, nullptr, ruffle_sprites);
-        } else {
-            build_hud_overlay(
-                ui_batch, hud, live_snap, cache.stbl_tips(),
-                cache.resolved_count(), cache.missed_count(), cache.texture_count(),
-                now, vw, vh);
-            gpu.render_frame(active_cam, draws, bg, sun_dir, 0.1f, 600.0f, &ui_batch);
-        }
+        gpu.render_frame(active_cam, draws, bg, sun_dir, 0.1f, 600.0f, nullptr, ruffle_sprites);
 
         if (now - last_title_ms > 400) {
             last_title_ms = now;
