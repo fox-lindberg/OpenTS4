@@ -185,10 +185,20 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                       << (entitled ? "true" : "false") << " (mounted_packs=" << mounted_pack_count << ")\n";
             return gfx::EiValue::from_bool(entitled);
         }
+        if (svc == "GetPackFlags") {
+            // 0 = standard installed pack with no trial/restriction flags.
+            std::cout << "[CallGameService] GetPackFlags(" << rest << ") -> 0\n";
+            return gfx::EiValue::from_number(0.0);
+        }
         if (svc == "BBGetCurrentVenue") {
-            // Real venue ID decoded from LDNB v3 'venue' (0xe6bbd7de) section.
-            std::cout << "[CallGameService] BBGetCurrentVenue -> " << loaded_venue_id << '\n';
-            return gfx::EiValue::from_number(static_cast<double>(loaded_venue_id));
+            // Return structured venue Object (matching real LDNB v3 'venue' 0xe6bbd7de ID).
+            std::ostringstream obj;
+            obj << "id=" << loaded_venue_id
+                << ";venueId=" << loaded_venue_id
+                << ";instance=" << loaded_venue_id
+                << ";type=0;group=0";
+            std::cout << "[CallGameService] BBGetCurrentVenue -> Object{" << obj.str() << "}\n";
+            return gfx::EiValue::from_object(obj.str());
         }
         if (svc == "SetTextFieldInput") {
             return gfx::EiValue::undefined();
