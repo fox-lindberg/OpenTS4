@@ -132,7 +132,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     ei_router.register_command("ui.dialog.pick_result", [](const std::string& args) {
         std::cout << "[Ruffle EI] ui.dialog.pick_result(" << args << ")\n";
     });
-    // Count locally mounted DLC packs for real HasPackEntitlement checks.
+    // Count locally mounted DLC packs for real HasPackEntitlement / HasPackInstalled checks.
     size_t mounted_pack_count = 0;
     if (!packs_dir.empty()) {
         std::error_code ec;
@@ -140,6 +140,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             if (entry.is_directory(ec)) ++mounted_pack_count;
         }
     }
+    uint32_t loaded_venue_id = 0;
 
     HudLayerStack hud_stack;
     std::vector<render::UiSpriteDraw> hud_sprites;
@@ -177,12 +178,20 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             std::cout << "[CallGameService] IsWorldbuilder -> false\n";
             return gfx::EiValue::from_bool(false);
         }
-        if (svc == "HasPackEntitlement") {
+        if (svc == "HasPackEntitlement" || svc == "HasPackInstalled") {
             // Check whether packs_dir actually has DLC packs mounted on disk.
             const bool entitled = (mounted_pack_count > 0);
-            std::cout << "[CallGameService] HasPackEntitlement(" << rest << ") -> "
+            std::cout << "[CallGameService] " << svc << "(" << rest << ") -> "
                       << (entitled ? "true" : "false") << " (mounted_packs=" << mounted_pack_count << ")\n";
             return gfx::EiValue::from_bool(entitled);
+        }
+        if (svc == "BBGetCurrentVenue") {
+            // Real venue ID decoded from LDNB v3 'venue' (0xe6bbd7de) section.
+            std::cout << "[CallGameService] BBGetCurrentVenue -> " << loaded_venue_id << '\n';
+            return gfx::EiValue::from_number(static_cast<double>(loaded_venue_id));
+        }
+        if (svc == "SetTextFieldInput") {
+            return gfx::EiValue::undefined();
         }
         std::cout << "[CallGameService UNHANDLED] " << svc << "(" << rest << ")\n";
         return gfx::EiValue::undefined();
@@ -411,6 +420,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             LoadedSaveLot loaded = lot_future.get();
             if (loaded.ok) {
                 lot_arch = std::move(loaded.architecture);
+                loaded_venue_id = loaded.venue_id;
                 has_lot_arch = !lot_arch.floors.empty() || !lot_arch.walls.empty();
                 upload_arch_meshes(hud.max_floor_level);
                 if (opts.connect_port <= 0 || live_snap.lot_objects.empty()) {

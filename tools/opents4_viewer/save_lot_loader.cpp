@@ -197,6 +197,12 @@ LoadedSaveLot load_lot_from_save(const std::string& save_path, uint64_t target_z
             const bool has_wg  = assets::parse_ldnb_wall_graph(ldnb, abytes, wg, lerr);
 
             if (has_fpm) out.pattern_count = fpm.size();
+            if (const auto* vsec = ldnb.find_section(assets::kLdnbKeyVenue)) {
+                const auto vs = ldnb.slice(abytes, *vsec);
+                if (vs.size() >= 8) {
+                    std::memcpy(&out.venue_id, vs.data() + 4, 4); // u32 version @0, u32 venue_id @4
+                }
+            }
             if (has_fel) {
                 out.elev_valid = fel.valid_count;
                 out.elev_nan = fel.nan_count;
