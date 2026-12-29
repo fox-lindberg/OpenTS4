@@ -83,67 +83,79 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     }
 
     // Optional read-only LDNB v3 lot architecture loader (walls & floors).
+    // Reloads automatically if the connected live zone_id changes.
     assets::LotArchitecture lot_arch;
     bool has_lot_arch = false;
+    uint64_t arch_zone_id = UINT64_MAX;
     int32_t arch_built_level = -999;
     render::GpuMesh arch_wall_mesh{};
     render::GpuMesh arch_floor_mesh{};
-    if (!opts.save_path.empty()) {
+    auto load_lot_architecture = [&](uint64_t target_zone_id) {
+        if (opts.save_path.empty()) return;
+        arch_zone_id = target_zone_id;
         assets::DbpfPackage spkg;
         std::string serr;
-        if (spkg.open(opts.save_path, serr)) {
-            const assets::DbpfEntry* best_zone = nullptr;
-            for (const auto& e : spkg.entries()) {
-                if (e.key.type != 0x00000006u) continue;
-                if (!best_zone || e.mem_size > best_zone->mem_size) {
-                    best_zone = &e;
-                }
-            }
-            if (best_zone) {
-                std::vector<uint8_t> zraw;
-                if (spkg.read_entry(*best_zone, zraw, serr)) {
-                    std::vector<uint8_t> abytes;
-                    protocol::ProtoReader zr(zraw);
-                    protocol::ProtoField zf;
-                    while (zr.read_next(zf, serr)) {
-                        if (zf.field_number == 2) {
-                            abytes.assign(zf.bytes.begin(), zf.bytes.end());
-                            break;
-                        }
-                    }
-                    assets::LdnbArchive ldnb;
-                    assets::LdnbFloorDims dims;
-                    if (!abytes.empty() && assets::parse_ldnb(abytes, ldnb, serr) &&
-                        assets::parse_ldnb_floor_dims(ldnb, abytes, dims)) {
-                        std::vector<assets::LdnbFloorPatternEntry> fpm;
-                        assets::LdnbFloorPatternLayer fpl;
-                        assets::LdnbFloorElevationLayer fel;
-                        assets::LdnbWallGraph wg;
-                        std::string lerr;
-                        const bool has_fpm = assets::parse_ldnb_floor_pattern_map(ldnb, abytes, fpm, lerr);
-                        const bool has_fpl = assets::parse_ldnb_floor_pattern_layer(ldnb, abytes, dims, fpl, lerr);
-                        const bool has_fel = assets::parse_ldnb_floor_elevation_layer(ldnb, abytes, fel, lerr);
-                        const bool has_wg  = assets::parse_ldnb_wall_graph(ldnb, abytes, wg, lerr);
-                        assets::build_architecture_from_ldnb(
-                            dims,
-                            has_fpl ? &fpl : nullptr,
-                            has_wg ? &wg : nullptr,
-                            lot_arch);
-                        has_lot_arch = !lot_arch.floors.empty() || !lot_arch.walls.empty();
-                        std::cout << "[OpenTS4 LDNB] " << static_cast<int>(dims.width) << "x"
-                                  << static_cast<int>(dims.depth) << "x" << static_cast<int>(dims.num_levels)
-                                  << " floors=" << lot_arch.floors.size()
-                                  << " walls=" << lot_arch.walls.size()
-                                  << " patterns=" << (has_fpm ? fpm.size() : 0)
-                                  << " elev_valid=" << (has_fel ? fel.valid_count : 0)
-                                  << " elev_nan=" << (has_fel ? fel.nan_count : 0) << '\n';
-                    }
-                }
-            }
-        } else {
+        if (!spkg.open(opts.save_path, serr)) {
             std::cerr << "[OpenTS4 LDNB] Failed to open save '" << opts.save_path << "': " << serr << '\n';
+            return;
         }
-    }
+        const assets::DbpfEntry* exact_zone = nullptr;
+        const assets::DbpfEntry* best_zone = nullptr;
+        for (const auto& e : spkg.entries()) {
+            if (e.key.type != 0x00000006u) continue;
+            if (target_zone_id != 0 && e.key.instance == target_zone_id) {
+                exact_zone = &e;
+                break;
+            }
+            if (!best_zone || e.mem_size > best_zone->mem_size) {
+                best_zone = &e;
+            }
+        }
+        const assets::DbpfEntry* chosen = exact_zone ? exact_zone : best_zone;
+        if (!chosen) return;
+        std::vector<uint8_t> zraw;
+        if (!spkg.read_entry(*chosen, zraw, serr)) return;
+        std::vector<uint8_t> abytes;
+        protocol::ProtoReader zr(zraw);
+        protocol::ProtoField zf;
+        while (zr.read_next(zf, serr)) {
+            if (zf.field_number == 2) {
+                abytes.assign(zf.bytes.begin(), zf.bytes.end());
+                break;
+            }
+        }
+        assets::LdnbArchive ldnb;
+        assets::LdnbFloorDims dims;
+        if (!abytes.empty() && assets::parse_ldnb(abytes, ldnb, serr) &&
+            assets::parse_ldnb_floor_dims(ldnb, abytes, dims)) {
+            std::vector<assets::LdnbFloorPatternEntry> fpm;
+            assets::LdnbFloorPatternLayer fpl;
+            assets::LdnbFloorElevationLayer fel;
+            assets::LdnbWallGraph wg;
+            std::string lerr;
+            const bool has_fpm = assets::parse_ldnb_floor_pattern_map(ldnb, abytes, fpm, lerr);
+            const bool has_fpl = assets::parse_ldnb_floor_pattern_layer(ldnb, abytes, dims, fpl, lerr);
+            const bool has_fel = assets::parse_ldnb_floor_elevation_layer(ldnb, abytes, fel, lerr);
+            const bool has_wg  = assets::parse_ldnb_wall_graph(ldnb, abytes, wg, lerr);
+            assets::build_architecture_from_ldnb(
+                dims,
+                has_fpl ? &fpl : nullptr,
+                has_wg ? &wg : nullptr,
+                lot_arch);
+            has_lot_arch = !lot_arch.floors.empty() || !lot_arch.walls.empty();
+            arch_built_level = -999; // force mesh rebuild on next frame
+            std::cout << "[OpenTS4 LDNB] zone=0x" << std::hex << chosen->key.instance << std::dec
+                      << (exact_zone ? " [exact]" : " [largest fallback]")
+                      << " " << static_cast<int>(dims.width) << "x"
+                      << static_cast<int>(dims.depth) << "x" << static_cast<int>(dims.num_levels)
+                      << " floors=" << lot_arch.floors.size()
+                      << " walls=" << lot_arch.walls.size()
+                      << " patterns=" << (has_fpm ? fpm.size() : 0)
+                      << " elev_valid=" << (has_fel ? fel.valid_count : 0)
+                      << " elev_nan=" << (has_fel ? fel.nan_count : 0) << '\n';
+        }
+    };
+    load_lot_architecture(0);
 
     protocol::TcpLineClient client;
     protocol::LiveSnapshot live_snap;
@@ -404,6 +416,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 gd.tint[0] = 0.30f; gd.tint[1] = 0.50f; gd.tint[2] = 0.25f; gd.tint[3] = 1.0f;
                 gd.double_sided = true;
                 draws.push_back(gd);
+            }
+            if (live_snap.zone_id != 0 && live_snap.zone_id != arch_zone_id) {
+                load_lot_architecture(live_snap.zone_id);
             }
             if (has_lot_arch) {
                 if (arch_built_level != hud.max_floor_level) {

@@ -102,8 +102,8 @@ void build_architecture_from_ldnb(
     out_arch = {};
     if (dims.width == 0 || dims.depth == 0 || dims.num_levels == 0) return;
 
-    const float half_w = static_cast<float>(dims.width) * 0.5f;
-    const float half_d = static_cast<float>(dims.depth) * 0.5f;
+    // Emit coordinates directly in lot-local [0..width] x [0..depth] space so
+    // floors and WallGraph edges align 1:1 with ZoneObjectData object transforms.
     bool has_any = false;
 
     // 1. Floor slabs from non-zero FloorPatternLayer cells.
@@ -118,8 +118,8 @@ void build_architecture_from_ldnb(
                         continue;
                     }
                     FloorQuad fq{};
-                    fq.min_x = static_cast<float>(x) - half_w;
-                    fq.min_z = static_cast<float>(z) - half_d;
+                    fq.min_x = static_cast<float>(x);
+                    fq.min_z = static_cast<float>(z);
                     fq.max_x = fq.min_x + 1.0f;
                     fq.max_z = fq.min_z + 1.0f;
                     fq.level = static_cast<int32_t>(lvl);
@@ -143,10 +143,10 @@ void build_architecture_from_ldnb(
             for (const auto& edge : level_data.edges) {
                 if (edge.x0 == edge.x1 && edge.z0 == edge.z1) continue;
                 WallSegment ws{};
-                ws.x0 = static_cast<float>(edge.x0) - half_w;
-                ws.z0 = static_cast<float>(edge.z0) - half_d;
-                ws.x1 = static_cast<float>(edge.x1) - half_w;
-                ws.z1 = static_cast<float>(edge.z1) - half_d;
+                ws.x0 = static_cast<float>(edge.x0);
+                ws.z0 = static_cast<float>(edge.z0);
+                ws.x1 = static_cast<float>(edge.x1);
+                ws.z1 = static_cast<float>(edge.z1);
                 ws.level = static_cast<int32_t>(li);
                 ws.height = kFloorHeightMeters;
                 ws.thickness = 0.16f;
