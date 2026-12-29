@@ -140,9 +140,11 @@ std::vector<uint8_t> sanitize_define_sprite(std::span<const uint8_t> payload, ui
                                 std::string_view("mcRetailOverlay").end()) != sub.end() ||
                     std::search(sub.begin(), sub.end(),
                                 std::string_view("mcInfinity").begin(),
-                                std::string_view("mcInfinity").end()) != sub.end())) {
-            // Hide design-time Retail overlay (#9,999,999) and free-build infinity icon
-            // overlapping BuildBuySimoleonWallet on residential lots.
+                                std::string_view("mcInfinity").end()) != sub.end() ||
+                    std::search(sub.begin(), sub.end(),
+                                std::string_view("mcRecoveryPanel").begin(),
+                                std::string_view("mcRecoveryPanel").end()) != sub.end())) {
+            // Hide design-time overlays overlapping BuildBuySimoleonWallet and SaveLoadMenu.
             ++stripped_out;
         } else {
             write_tag(out, tag, sub);
@@ -286,11 +288,14 @@ bool rewrite_gfx_to_swf(
             }
         } else if (tag == 70u && is_invalid_scaleform_place3(tag, payload)) {
             ++stats_out.tags_copied; // Dropped invalid Scaleform-only PlaceObject3
-        } else if (tag == 26u && payload.size() > 16 &&
-                   std::search(payload.begin(), payload.end(),
-                               std::string_view("btnVenueFundsTransfer").begin(),
-                               std::string_view("btnVenueFundsTransfer").end()) != payload.end()) {
-            // Hide the Retail/Business funds-transfer button overlapping BuildBuySimoleonWallet.
+        } else if (tag == 26u && payload.size() > 14 &&
+                   (std::search(payload.begin(), payload.end(),
+                                std::string_view("btnVenueFundsTransfer").begin(),
+                                std::string_view("btnVenueFundsTransfer").end()) != payload.end() ||
+                    std::search(payload.begin(), payload.end(),
+                                std::string_view("mcRecoveryPanel").begin(),
+                                std::string_view("mcRecoveryPanel").end()) != payload.end())) {
+            // Hide the Retail funds-transfer button and Recover Save overlay in standalone mode.
             ++stats_out.tags_copied;
         } else if (tag == 39u) { // DefineSprite -> sanitize nested PlaceObject3 sub-tags
             uint32_t dummy = 0;

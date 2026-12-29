@@ -115,11 +115,23 @@ void compute_content_bounds(HudLayer& layer) noexcept {
 
 void compute_anchored_rect(HudLayer& layer, float vw, float vh) noexcept {
     if (layer.anchor == HudAnchor::StretchFull) {
-        layer.screen_x = 0.0f;
-        layer.screen_y = 0.0f;
-        layer.screen_w = vw;
-        layer.screen_h = vh;
-        layer.last_scale = vw / std::max(1.0f, layer.native_w);
+        if (layer.has_content_bounds && (layer.cb_x1 > layer.cb_x0) && (layer.cb_y1 > layer.cb_y0)) {
+            // Scale so the tight visible artwork (e.g. pressstart 960x540 inside 1024x768)
+            // fills the entire viewport edge-to-edge with no border bars.
+            const float bw = layer.cb_x1 - layer.cb_x0;
+            const float bh = layer.cb_y1 - layer.cb_y0;
+            layer.screen_w = vw / bw;
+            layer.screen_h = vh / bh;
+            layer.screen_x = -layer.cb_x0 * layer.screen_w;
+            layer.screen_y = -layer.cb_y0 * layer.screen_h;
+            layer.last_scale = layer.screen_w / std::max(1.0f, layer.native_w);
+        } else {
+            layer.screen_x = 0.0f;
+            layer.screen_y = 0.0f;
+            layer.screen_w = vw;
+            layer.screen_h = vh;
+            layer.last_scale = vw / std::max(1.0f, layer.native_w);
+        }
         return;
     }
     // Uniform scale anchored to reference 1024x768 canvas so panels preserve aspect ratio.
