@@ -461,8 +461,29 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 // Enter/Space on pressstart.gfx advances into the real Save/Load Menu .gfx.
                 if (game_state == GameState::MainMenu && current_ui_movie == kMoviePressStart &&
                     (k == SDLK_RETURN || k == SDLK_SPACE)) {
-                    (void)try_load_ui_movie(kMovieSaveLoad, "saveloadmenu");
+                    if (try_load_ui_movie(kMovieSaveLoad, "saveloadmenu") && !hud.saves.empty()) {
+                        std::cout << "[OpenTS4] Discovered saves (press Enter/L to load #1, or 1-"
+                                  << std::min<size_t>(hud.saves.size(), 9) << "):\n";
+                        for (size_t i = 0; i < hud.saves.size() && i < 9; ++i) {
+                            std::cout << "  [" << (i + 1) << "] " << hud.saves[i].label << '\n';
+                        }
+                    }
                     continue;
+                }
+                // Enter/L (or 1..9) on saveloadmenu.gfx launches the selected save into InLot + hudlibrary.gfx.
+                if (game_state == GameState::MainMenu && current_ui_movie == kMovieSaveLoad && !hud.saves.empty()) {
+                    if (k == SDLK_RETURN || k == SDLK_L) {
+                        begin_lot_load(hud.saves[hud.selected_save_idx].path, 0);
+                        continue;
+                    }
+                    if (k >= SDLK_1 && k <= SDLK_9) {
+                        const size_t si = static_cast<size_t>(k - SDLK_1);
+                        if (si < hud.saves.size()) {
+                            hud.selected_save_idx = si;
+                            begin_lot_load(hud.saves[si].path, 0);
+                            continue;
+                        }
+                    }
                 }
                 if (k == SDLK_ESCAPE) {
                     if (game_state == GameState::InLot) {
@@ -518,7 +539,13 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 } else if (game_state == GameState::IntroMovie) {
                     begin_initial_load();
                 } else if (game_state == GameState::MainMenu && current_ui_movie == kMoviePressStart) {
-                    (void)try_load_ui_movie(kMovieSaveLoad, "saveloadmenu");
+                    if (try_load_ui_movie(kMovieSaveLoad, "saveloadmenu") && !hud.saves.empty()) {
+                        std::cout << "[OpenTS4] Discovered saves (press Enter/L to load #1, or 1-"
+                                  << std::min<size_t>(hud.saves.size(), 9) << "):\n";
+                        for (size_t i = 0; i < hud.saves.size() && i < 9; ++i) {
+                            std::cout << "  [" << (i + 1) << "] " << hud.saves[i].label << '\n';
+                        }
+                    }
                 } else if (!hud.show_options && !hud.show_pause_menu) {
                     dragging = true;
                 }
