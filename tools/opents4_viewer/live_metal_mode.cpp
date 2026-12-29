@@ -126,10 +126,26 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     std::vector<uint8_t> ruffle_rgba;
     render::GpuTexture ruffle_tex{};
     // Known real Scaleform .gfx movie IDs inside Data/Client/UI.package.
-    constexpr uint64_t kMoviePressStart = 0xaf319b505e530632ULL;
-    constexpr uint64_t kMovieSaveLoad   = 0xd370fd2a3d3587e7ULL;
-    constexpr uint64_t kMovieHudLib     = 0x96c9a9d28a7456cdULL;
-    constexpr uint64_t kMovieEscapeMenu = 0x8b30d6aa3044385dULL;
+    constexpr uint64_t kMoviePressStart   = 0xaf319b505e530632ULL;
+    constexpr uint64_t kMovieSaveLoad     = 0xd370fd2a3d3587e7ULL;
+    constexpr uint64_t kMovieBuildBuyNav  = 0x82c9414e81f7359fULL;
+    constexpr uint64_t kMovieMotivePanel  = 0x93958a845e285baULL;
+    constexpr uint64_t kMovieSimInfoTray  = 0x5ffb8ae26bc11e96ULL;
+    constexpr uint64_t kMovieCameraCtrl   = 0x56f3db6f62150737ULL;
+    constexpr uint64_t kMoviePieMenu      = 0xf335c695884b7e64ULL;
+    constexpr uint64_t kMovieBuildBuyInv  = 0x8f73b2baf7616fb7ULL;
+    constexpr uint64_t kMovieOptionsMenu  = 0xa6fa815503559544ULL;
+    constexpr uint64_t kMovieEscapeMenu   = 0x8b30d6aa3044385dULL;
+    const std::vector<std::pair<uint64_t, const char*>> kInLotMovies = {
+        {kMovieBuildBuyNav, "buildbuynavigation"},
+        {kMovieMotivePanel, "siminfomotivepanel"},
+        {kMovieSimInfoTray, "siminfotray"},
+        {kMovieCameraCtrl,  "cameracontrol"},
+        {kMoviePieMenu,     "piemenu"},
+        {kMovieBuildBuyInv, "buildbuyinventory"},
+        {kMovieOptionsMenu, "optionsmenu"},
+    };
+    size_t inlot_movie_idx = 0;
 
     bool ruffle_tried_menu = false;
     bool ruffle_logged_active = false;
@@ -143,6 +159,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         });
         ei_router.register_command("ui.dialog.pick_result", [](const std::string& args) {
             std::cout << "[Ruffle EI] ui.dialog.pick_result(" << args << ")\n";
+        });
+        ei_router.register_command("CallGameService", [](const std::string& args) {
+            std::cout << "[Ruffle EI] CallGameService(" << args << ")\n";
         });
         if (ruffle_host.init(1024, 768, &ei_router)) {
             std::cout << "[OpenTS4 Ruffle] Headless wgpu/Metal host initialized (1024x768)\n";
@@ -370,7 +389,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             if (has_lot_arch || !live_snap.lot_objects.empty()) {
                 game_state = GameState::InLot;
                 hud.screen = ViewerScreen::Live;
-                (void)try_load_ui_movie(kMovieHudLib, "hudlibrary");
+                inlot_movie_idx = 0;
+                (void)try_load_ui_movie(kMovieBuildBuyNav, "buildbuynavigation");
                 hud.show_pause_menu = false;
                 hud.show_options = false;
             } else if (!hud.saves.empty()) {
@@ -488,13 +508,18 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 if (k == SDLK_ESCAPE) {
                     if (game_state == GameState::InLot) {
                         if (current_ui_movie == kMovieEscapeMenu) {
-                            (void)try_load_ui_movie(kMovieHudLib, "hudlibrary");
+                            const auto& mv = kInLotMovies[inlot_movie_idx];
+                            (void)try_load_ui_movie(mv.first, mv.second);
                         } else {
                             (void)try_load_ui_movie(kMovieEscapeMenu, "escapemenu");
                         }
                     } else {
                         running = false;
                     }
+                } else if (k == SDLK_TAB && game_state == GameState::InLot) {
+                    inlot_movie_idx = (inlot_movie_idx + 1) % kInLotMovies.size();
+                    const auto& mv = kInLotMovies[inlot_movie_idx];
+                    (void)try_load_ui_movie(mv.first, mv.second);
                 } else if (k == SDLK_Q && game_state == GameState::MainMenu) {
                     running = false;
                 } else if (k == SDLK_O) {
@@ -644,7 +669,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                           << " elev_nan=" << loaded.elev_nan << '\n';
                 game_state = GameState::InLot;
                 hud.screen = ViewerScreen::Live;
-                (void)try_load_ui_movie(kMovieHudLib, "hudlibrary");
+                inlot_movie_idx = 0;
+                (void)try_load_ui_movie(kMovieBuildBuyNav, "buildbuynavigation");
             } else {
                 show_toast("LOAD FAILED: " + loaded.error, now);
                 game_state = GameState::MainMenu;
