@@ -216,6 +216,7 @@ if(SDL3_FOUND)
     add_executable(opents4_viewer
         tools/opents4_viewer/main.cpp
         tools/opents4_viewer/auto_discovery.cpp
+        tools/opents4_viewer/hud_layer_stack.cpp
         tools/opents4_viewer/hud_overlay.cpp
         tools/opents4_viewer/live_metal_mode.cpp
         tools/opents4_viewer/save_lot_loader.cpp
