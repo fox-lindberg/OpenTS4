@@ -310,11 +310,6 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieMotivePanel, "siminfomotivepanel", 12,  HudAnchor::BottomRight, false, 0.85f,  -6.0f, -76.0f);
         (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieBuildBuyNav, "buildbuynavigation", 13,  HudAnchor::BottomLeft,  false, 0.86f,   0.0f,   0.0f);
         (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieEscapeMenu,  "escapemenu",         100, HudAnchor::Center,      false, 1.00f,   0.0f,   0.0f);
-        // Push initial household Simoleons into SimoleonWallet (replace baked-in §999,999).
-        const int64_t funds = (live_snap.funds != 0) ? live_snap.funds : 12345;
-        const std::string money_kv = "currentSimoleons=" + std::to_string(funds) +
-                                     ";reason=0;multiFlyway=false;vfx_amount=0";
-        (void)hud_stack.send_ui_message("buildbuynavigation", "UpdateHouseholdMoney", money_kv);
     };
 
     auto begin_initial_load = [&]() {
@@ -622,6 +617,24 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
 
         hud_sprites.clear();
         hud_stack.tick_and_build_sprites(gpu, static_cast<double>(dt) * 1000.0, vw, vh, hud_sprites);
+        // Push UpdateHouseholdMoney AFTER buildbuynavigation has ticked once so
+        // SimoleonWallet/ConfigUI() has already registered its message listener.
+        static bool pushed_bb_money = false;
+        static int64_t last_pushed_funds = -1;
+        if (game_state == GameState::InLot && hud_stack.is_layer_visible("buildbuynavigation")) {
+            const int64_t funds = (live_snap.funds != 0) ? live_snap.funds : 12345;
+            if (!pushed_bb_money || funds != last_pushed_funds) {
+                const std::string money_kv = "currentSimoleons=" + std::to_string(funds) +
+                                             ";reason=0;multiFlyway=false;vfx_amount=0";
+                if (hud_stack.send_ui_message("buildbuynavigation", "UpdateHouseholdMoney", money_kv)) {
+                    pushed_bb_money = true;
+                    last_pushed_funds = funds;
+                    std::cout << "[OpenTS4 UI] Pushed UpdateHouseholdMoney -> " << funds << '\n';
+                }
+            }
+        } else {
+            pushed_bb_money = false;
+        }
         gpu.render_frame(cam, draws, bg, sun_dir, 0.1f, 600.0f, nullptr, hud_sprites);
 
         if (now - last_title_ms > 400) {
