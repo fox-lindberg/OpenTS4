@@ -259,12 +259,22 @@ pub extern "C" fn opents4_ruffle_send_key(
     let Some(player) = &host.player else {
         return;
     };
+    let logical_key = match key_code {
+        13 => LogicalKey::Named(ruffle_core::events::NamedKey::Enter),
+        27 => LogicalKey::Named(ruffle_core::events::NamedKey::Escape),
+        9 => LogicalKey::Named(ruffle_core::events::NamedKey::Tab),
+        8 => LogicalKey::Named(ruffle_core::events::NamedKey::Backspace),
+        32 => LogicalKey::Character(' '),
+        c if (33..=126).contains(&c) => {
+            LogicalKey::Character(char::from_u32(c).unwrap_or('\0'))
+        }
+        _ => LogicalKey::Unknown,
+    };
     let kd = KeyDescriptor {
         physical_key: ruffle_core::events::PhysicalKey::Unknown,
-        logical_key: LogicalKey::Character('\0'),
+        logical_key,
         key_location: ruffle_core::events::KeyLocation::Standard,
     };
-    let _ = key_code;
     let _ = KeyCode::UNKNOWN;
     let ev = if kind == 0 {
         PlayerEvent::KeyDown { key: kd }

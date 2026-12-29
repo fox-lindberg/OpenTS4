@@ -125,9 +125,16 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     gfx::RuffleHost ruffle_host;
     std::vector<uint8_t> ruffle_rgba;
     render::GpuTexture ruffle_tex{};
+    // Known real Scaleform .gfx movie IDs inside Data/Client/UI.package.
+    constexpr uint64_t kMoviePressStart = 0xaf319b505e530632ULL;
+    constexpr uint64_t kMovieSaveLoad   = 0xd370fd2a3d3587e7ULL;
+    constexpr uint64_t kMovieHudLib     = 0x96c9a9d28a7456cdULL;
+    constexpr uint64_t kMovieEscapeMenu = 0x8b30d6aa3044385dULL;
+
     bool ruffle_tried_menu = false;
     bool ruffle_logged_active = false;
     bool ruffle_logged_stats = false;
+    uint64_t current_ui_movie = 0;
     std::vector<gfx::CompactedFontEntry> shared_fonts;
     std::vector<render::UiSpriteDraw> ruffle_sprites;
     if (ruffle_host.available()) {
@@ -219,7 +226,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 return false;
             }
             if (ruffle_host.load_swf(swf)) {
+                current_ui_movie = instance_id;
                 ruffle_logged_stats = false;
+                ruffle_logged_active = false;
                 std::cout << "[OpenTS4 Ruffle] Loaded real UI.package movie '" << label
                           << "' (" << swf.size() << " B FWS, stripped=" << stats.exporter_info_stripped
                           << ", bg_stripped=" << stats.background_stripped
@@ -257,7 +266,6 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     uint64_t last_ticks = SDL_GetTicks();
     uint64_t last_reconnect = 0;
     uint64_t last_title_ms = 0;
-    const uint64_t start_ms = last_ticks;
 
     std::vector<render::GpuDrawCall> draws;
     draws.reserve(1024);
@@ -362,6 +370,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             if (has_lot_arch || !live_snap.lot_objects.empty()) {
                 game_state = GameState::InLot;
                 hud.screen = ViewerScreen::Live;
+                (void)try_load_ui_movie(kMovieHudLib, "hudlibrary");
                 hud.show_pause_menu = false;
                 hud.show_options = false;
             } else if (!hud.saves.empty()) {
@@ -441,17 +450,27 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             if (ev.type == SDL_EVENT_QUIT) {
                 running = false;
             } else if (ev.type == SDL_EVENT_KEY_DOWN) {
+                const SDL_Keycode k = ev.key.key;
+                if (ruffle_host.active()) {
+                    ruffle_host.send_key(0, static_cast<uint32_t>(k));
+                }
                 if (game_state == GameState::IntroMovie) {
                     begin_initial_load();
                     continue;
                 }
-                const SDL_Keycode k = ev.key.key;
+                // Enter/Space on pressstart.gfx advances into the real Save/Load Menu .gfx.
+                if (game_state == GameState::MainMenu && current_ui_movie == kMoviePressStart &&
+                    (k == SDLK_RETURN || k == SDLK_SPACE)) {
+                    (void)try_load_ui_movie(kMovieSaveLoad, "saveloadmenu");
+                    continue;
+                }
                 if (k == SDLK_ESCAPE) {
-                    if (hud.show_options || hud.show_pause_menu) {
-                        hud.show_options = false;
-                        hud.show_pause_menu = false;
-                    } else if (game_state == GameState::InLot) {
-                        hud.show_pause_menu = true;
+                    if (game_state == GameState::InLot) {
+                        if (current_ui_movie == kMovieEscapeMenu) {
+                            (void)try_load_ui_movie(kMovieHudLib, "hudlibrary");
+                        } else {
+                            (void)try_load_ui_movie(kMovieEscapeMenu, "escapemenu");
+                        }
                     } else {
                         running = false;
                     }
@@ -476,6 +495,10 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 else if (k == SDLK_1) set_speed(1);
                 else if (k == SDLK_2) set_speed(2);
                 else if (k == SDLK_3) set_speed(3);
+            } else if (ev.type == SDL_EVENT_KEY_UP) {
+                if (ruffle_host.active()) {
+                    ruffle_host.send_key(1, static_cast<uint32_t>(ev.key.key));
+                }
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_RIGHT) {
                 if (game_state == GameState::InLot && hud.screen == ViewerScreen::Live && !live_snap.active_sims.empty() && opts.connect_port > 0) {
                     const auto& sel = live_snap.active_sims[hud.selected_sim_idx];
@@ -494,6 +517,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                     handle_button(hit, now);
                 } else if (game_state == GameState::IntroMovie) {
                     begin_initial_load();
+                } else if (game_state == GameState::MainMenu && current_ui_movie == kMoviePressStart) {
+                    (void)try_load_ui_movie(kMovieSaveLoad, "saveloadmenu");
                 } else if (!hud.show_options && !hud.show_pause_menu) {
                     dragging = true;
                 }
@@ -515,7 +540,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         }
 
         // --- GameState transitions ---
-        if (game_state == GameState::IntroMovie && (now - start_ms) >= 1200) {
+        if (game_state == GameState::IntroMovie) {
             begin_initial_load();
         } else if (game_state == GameState::LoadingInitial) {
             if (mount_future.valid() && future_ready(mount_future)) {
@@ -555,7 +580,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 if (!ruffle_tried_menu) {
                     ruffle_tried_menu = true;
                     // Real pressstart.gfx (I=0xaf319b505e530632) from Data/Client/UI.package.
-                    (void)try_load_ui_movie(0xaf319b505e530632ULL, "pressstart");
+                    (void)try_load_ui_movie(kMoviePressStart, "pressstart");
                 }
                 if (!opts.save_path.empty()) {
                     begin_lot_load(opts.save_path, live_snap.zone_id);
@@ -592,6 +617,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                           << " elev_nan=" << loaded.elev_nan << '\n';
                 game_state = GameState::InLot;
                 hud.screen = ViewerScreen::Live;
+                (void)try_load_ui_movie(kMovieHudLib, "hudlibrary");
             } else {
                 show_toast("LOAD FAILED: " + loaded.error, now);
                 game_state = GameState::MainMenu;
@@ -640,17 +666,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         const float* bg = is_loading ? load_bg : sky_rgb;
         render::OrbitCamera active_cam = cam;
 
-        if (is_loading) {
-            active_cam.target = {0.0f, 0.0f, 0.0f};
-            active_cam.yaw = 0.0f;
-            active_cam.pitch = 0.12f;
-            active_cam.distance = 2.4f;
-            render::GpuDrawCall pdc{};
-            pdc.mesh = &cache.plumbob_mesh();
-            const float spin = static_cast<float>(now) * 0.0022f;
-            render::make_trs_matrix(0.0f, 0.0f, 0.0f, 0.0f, std::sin(spin * 0.5f), 0.0f, std::cos(spin * 0.5f), 1.65f, pdc.model);
-            pdc.tint[0] = 0.22f; pdc.tint[1] = 0.95f; pdc.tint[2] = 0.34f; pdc.tint[3] = 1.0f;
-            draws.push_back(pdc);
+        if (is_loading && !ruffle_host.active()) {
+            // Only clear background before Ruffle loads its first real .gfx movie (no 3D plumbob splash).
         } else {
             if (game_state == GameState::MainMenu && !dragging) {
                 cam.orbit(0.0025f, 0.0f);
