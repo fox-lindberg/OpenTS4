@@ -46,6 +46,9 @@ public:
     // via the OpenTS4.SendUIMessage ExternalInterface callback registered by bootstrap.
     [[nodiscard]] bool send_ui_message(const std::string& msg_name, const std::string& kv_pairs);
 
+    // Push a nested JSON payload (Objects/Arrays/primitives) into CommunicationManager.SendUIMessage.
+    [[nodiscard]] bool send_ui_message_json(const std::string& msg_name, const std::string& json_payload);
+
     [[nodiscard]] bool available() const noexcept;
     [[nodiscard]] bool active() const noexcept { return handle_ != nullptr && loaded_; }
     [[nodiscard]] uint32_t width() const noexcept { return width_; }

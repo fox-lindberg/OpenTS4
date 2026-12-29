@@ -638,6 +638,35 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
 
         hud_sprites.clear();
         hud_stack.tick_and_build_sprites(gpu, static_cast<double>(dt) * 1000.0, vw, vh, hud_sprites);
+        // Push real discovered Slot_*.save entries into saveloadmenu once initialized (~300ms).
+        static double sl_visible_ms = 0.0;
+        static bool pushed_save_slots = false;
+        if (game_state == GameState::MainMenu && hud_stack.has_layer("saveloadmenu") && !hud.saves.empty()) {
+            sl_visible_ms += static_cast<double>(dt) * 1000.0;
+            if (sl_visible_ms >= 300.0 && !pushed_save_slots) {
+                std::ostringstream js;
+                js << "{\"slots\":[";
+                for (size_t i = 0; i < hud.saves.size(); ++i) {
+                    if (i > 0) js << ',';
+                    const std::string fname = std::filesystem::path(hud.saves[i].path).filename().string();
+                    js << "{\"slot_id\":" << (i + 1)
+                       << ",\"slot_name\":\"" << fname
+                       << "\",\"last_household_name\":\"" << hud.saves[i].label
+                       << "\",\"timestamp\":1735000000"
+                       << ",\"incompatible\":false,\"isValid\":true,\"isLoadFile\":true}";
+                }
+                js << "]}";
+                if (hud_stack.send_ui_message_json("saveloadmenu", "HandleListSaveSlots", js.str())) {
+                    pushed_save_slots = true;
+                    std::cout << "[OpenTS4 UI] Pushed " << hud.saves.size()
+                              << " save slots -> saveloadmenu.HandleListSaveSlots\n";
+                }
+            }
+        } else {
+            sl_visible_ms = 0.0;
+            pushed_save_slots = false;
+        }
+
         // Push UpdateHouseholdMoney AFTER buildbuynavigation has been visible long enough (~300ms)
         // for ~9 Ruffle ticks so SimoleonWallet/ConfigUI() (and GetCurrencyBucks) have finished.
         static double bb_visible_ms = 0.0;

@@ -25,6 +25,7 @@ bool opents4_ruffle_render_rgba(void* handle, uint8_t* out_rgba, size_t out_len)
 void opents4_ruffle_send_mouse(void* handle, uint32_t kind, double x, double y, uint32_t button);
 void opents4_ruffle_send_key(void* handle, uint32_t kind, uint32_t key_code);
 bool opents4_ruffle_send_ui_message(void* handle, const char* msg_name, const char* kv_pairs);
+bool opents4_ruffle_send_ui_message_json(void* handle, const char* msg_name, const char* json_payload);
 void opents4_ruffle_destroy(void* handle);
 } // extern "C"
 
@@ -158,6 +159,18 @@ bool RuffleHost::send_ui_message(const std::string& msg_name, const std::string&
     return false;
 #else
     (void)msg_name; (void)kv_pairs;
+    return false;
+#endif
+}
+
+bool RuffleHost::send_ui_message_json(const std::string& msg_name, const std::string& json_payload) {
+#ifdef OPENTS4_WITH_RUFFLE
+    if (handle_ && loaded_) {
+        return opents4_ruffle_send_ui_message_json(handle_, msg_name.c_str(), json_payload.c_str());
+    }
+    return false;
+#else
+    (void)msg_name; (void)json_payload;
     return false;
 #endif
 }

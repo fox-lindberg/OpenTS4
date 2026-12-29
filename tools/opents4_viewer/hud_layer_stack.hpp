@@ -117,6 +117,7 @@ public:
 
     // Push a UI message into a named layer's AS3 CommunicationManager.SendUIMessage.
     bool send_ui_message(const std::string& layer_name, const std::string& msg_name, const std::string& kv_pairs);
+    bool send_ui_message_json(const std::string& layer_name, const std::string& msg_name, const std::string& json_payload);
 
     // Destroy all GPU textures and Ruffle instances.
     void clear(render::GpuRenderer& gpu) noexcept;

@@ -297,15 +297,17 @@ bool rewrite_gfx_to_swf(
             const auto clean = sanitize_define_sprite(payload, dummy);
             write_tag(swf_out, tag, clean);
             ++stats_out.tags_copied;
-        } else if (tag == 82u) { // DoABC2 -> guard cyclic $cinit, UNKNOWN widgets & mcControllerHighlight
+        } else if (tag == 82u) { // DoABC2 -> guard cyclic $cinit, UNKNOWN widgets, mcControllerHighlight & fixed Vector
             const bool need_cinit = contains_ascii(payload, "UnfinishedBusinessAspirationUpdate");
             const bool need_comm = contains_ascii(payload, "CommunicationManager");
             const bool need_hl = contains_ascii(payload, "FindControllerHighlight");
-            if (need_cinit || need_comm || need_hl) {
+            const bool need_motive = contains_ascii(payload, "RestartCommodityContainers");
+            if (need_cinit || need_comm || need_hl || need_motive) {
                 std::vector<uint8_t> patched(payload.begin(), payload.end());
                 if (need_cinit) (void)patch_gameplay_state_cinit_guard(patched);
                 if (need_comm) (void)patch_comm_mgr_unknown_widget_guard(patched);
                 if (need_hl) (void)patch_highlight_extension_guard(patched);
+                if (need_motive) (void)patch_motive_panel_fixed_vector_guard(patched);
                 write_tag(swf_out, tag, patched);
             } else {
                 write_tag(swf_out, tag, payload);

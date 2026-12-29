@@ -39,4 +39,9 @@ uint32_t patch_comm_mgr_unknown_widget_guard(std::vector<uint8_t>& doabc2_payloa
 // throw ReferenceError #1069 across siminfotray / siminfomotivepanel.
 uint32_t patch_highlight_extension_guard(std::vector<uint8_t>& doabc2_payload);
 
+// Surgical in-place patch (same byte length, zero offset shifts) in
+// SimInfoMotivePanelContent.RestartCommodityContainers(): flips `fixed = true`
+// to `fixed = false` so Ruffle's Vector.concat() never throws RangeError #1126.
+uint32_t patch_motive_panel_fixed_vector_guard(std::vector<uint8_t>& doabc2_payload);
+
 } // namespace opents4::gfx

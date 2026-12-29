@@ -431,6 +431,106 @@ pub extern "C" fn opents4_ruffle_send_ui_message(
     true
 }
 
+// Tiny zero-dependency JSON parser converting nested Objects/Arrays/primitives
+// into `ruffle_core::external::Value` for structured UI messages (e.g. HandleListSaveSlots).
+fn parse_json_value(bytes: &[u8], pos: &mut usize) -> Option<Value> {
+    while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
+        *pos += 1;
+    }
+    let &b = bytes.get(*pos)?;
+    match b {
+        b'{' => {
+            *pos += 1;
+            let mut map = std::collections::BTreeMap::new();
+            loop {
+                while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() { *pos += 1; }
+                if bytes.get(*pos) == Some(&b'}') { *pos += 1; return Some(Value::Object(map)); }
+                let Value::String(key) = parse_json_string(bytes, pos)? else { return None; };
+                while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() { *pos += 1; }
+                if bytes.get(*pos) != Some(&b':') { return None; }
+                *pos += 1;
+                let val = parse_json_value(bytes, pos)?;
+                map.insert(key, val);
+                while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() { *pos += 1; }
+                if bytes.get(*pos) == Some(&b',') { *pos += 1; }
+            }
+        }
+        b'[' => {
+            *pos += 1;
+            let mut list = Vec::new();
+            loop {
+                while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() { *pos += 1; }
+                if bytes.get(*pos) == Some(&b']') { *pos += 1; return Some(Value::List(list)); }
+                list.push(parse_json_value(bytes, pos)?);
+                while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() { *pos += 1; }
+                if bytes.get(*pos) == Some(&b',') { *pos += 1; }
+            }
+        }
+        b'"' => parse_json_string(bytes, pos),
+        b't' if bytes[*pos..].starts_with(b"true") => { *pos += 4; Some(Value::Bool(true)) }
+        b'f' if bytes[*pos..].starts_with(b"false") => { *pos += 5; Some(Value::Bool(false)) }
+        b'n' if bytes[*pos..].starts_with(b"null") => { *pos += 4; Some(Value::Null) }
+        b'-' | b'0'..=b'9' => {
+            let start = *pos;
+            while *pos < bytes.len() && matches!(bytes[*pos], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
+                *pos += 1;
+            }
+            let s = std::str::from_utf8(&bytes[start..*pos]).ok()?;
+            Some(Value::Number(s.parse::<f64>().ok()?))
+        }
+        _ => None,
+    }
+}
+
+fn parse_json_string(bytes: &[u8], pos: &mut usize) -> Option<Value> {
+    if bytes.get(*pos) != Some(&b'"') { return None; }
+    *pos += 1;
+    let mut out = String::new();
+    while *pos < bytes.len() {
+        let b = bytes[*pos];
+        *pos += 1;
+        if b == b'"' { return Some(Value::String(out)); }
+        if b == b'\\' && *pos < bytes.len() {
+            let esc = bytes[*pos];
+            *pos += 1;
+            match esc {
+                b'"' => out.push('"'),
+                b'\\' => out.push('\\'),
+                b'n' => out.push('\n'),
+                b't' => out.push('\t'),
+                other => out.push(other as char),
+            }
+        } else {
+            out.push(b as char);
+        }
+    }
+    None
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn opents4_ruffle_send_ui_message_json(
+    host_ptr: *mut OpenTs4RuffleHost,
+    msg_name: *const c_char,
+    json_payload: *const c_char,
+) -> bool {
+    if host_ptr.is_null() || msg_name.is_null() || json_payload.is_null() {
+        return false;
+    }
+    let host = unsafe { &mut *host_ptr };
+    let Some(player) = &host.player else {
+        return false;
+    };
+    let name = unsafe { std::ffi::CStr::from_ptr(msg_name) }.to_string_lossy().to_string();
+    let json = unsafe { std::ffi::CStr::from_ptr(json_payload) }.to_string_lossy();
+    let mut pos = 0usize;
+    let Some(val) = parse_json_value(json.as_bytes(), &mut pos) else {
+        return false;
+    };
+    let mut p = player.lock().unwrap();
+    let res = p.call_internal_interface("OpenTS4.SendUIMessage", [Value::String(name), val]);
+    matches!(res, Value::Bool(true))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn opents4_ruffle_destroy(host_ptr: *mut OpenTs4RuffleHost) {
     if !host_ptr.is_null() {

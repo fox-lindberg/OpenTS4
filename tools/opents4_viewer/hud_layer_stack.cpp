@@ -294,6 +294,19 @@ bool HudLayerStack::send_ui_message(
     return false;
 }
 
+bool HudLayerStack::send_ui_message_json(
+    const std::string& layer_name,
+    const std::string& msg_name,
+    const std::string& json_payload
+) {
+    for (auto& l : layers_) {
+        if (l->name == layer_name && l->host && l->host->active()) {
+            return l->host->send_ui_message_json(msg_name, json_payload);
+        }
+    }
+    return false;
+}
+
 void HudLayerStack::tick_and_build_sprites(
     render::GpuRenderer& gpu,
     double dt_ms,
