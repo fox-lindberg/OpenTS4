@@ -203,12 +203,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             return gfx::EiValue::from_number(static_cast<double>(st));
         }
         if (svc == "GetCurrencyBucks") {
-            if (live_snap.funds == 0) {
-                std::cout << "[CallGameService] GetCurrencyBucks -> 0 (not yet parsed from standalone save)\n";
-            } else {
-                std::cout << "[CallGameService] GetCurrencyBucks -> " << live_snap.funds << '\n';
-            }
-            return gfx::EiValue::from_number(static_cast<double>(live_snap.funds));
+            // CurrencyBuckData.GetCurrencyBuckDatas() expects an AS3 Array of buck metadata objects.
+            std::cout << "[CallGameService] GetCurrencyBucks -> Array[]\n";
+            return gfx::EiValue::from_array();
         }
         if (svc == "BBIsLotOwnedByPlayer" || svc == "IsLotEditable" || svc == "BBIsLotFreeBuild") {
             const bool in_lot = (game_state == GameState::InLot);
@@ -249,11 +246,22 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         if (svc == "BBGetVenueRequirements") {
             return gfx::EiValue::from_object("isFulfilled=true;isLotFulfilled=true;currentTier=0");
         }
-        if (svc == "SetTextFieldInput" || svc == "MarkElementVisibility" || svc == "LoadUISettingsFromFile") {
+        if (svc == "SetTextFieldInput" || svc == "MarkElementVisibility" ||
+            svc == "LoadUISettingsFromFile" || svc == "BBSetCounterPlacementMode" ||
+            svc == "BBRequestCategoriesOfUnviewedProducts") {
             return gfx::EiValue::undefined();
         }
-        if (svc == "GetDisabledTutorialElements") {
+        if (svc == "GetDisabledTutorialElements" || svc == "GetFamilyInfo") {
             return gfx::EiValue::from_object("");
+        }
+        if (svc == "BBUIGetRegionBucksType" || svc == "GetActiveSim") {
+            return gfx::EiValue::from_number(0.0);
+        }
+        if (svc == "GetActiveHoliday") {
+            return gfx::EiValue::null_val();
+        }
+        if (svc == "GetLocalOriginId") {
+            return gfx::EiValue::from_string("0");
         }
         std::cout << "[CallGameService UNHANDLED] " << svc << "(" << rest << ")\n";
         return gfx::EiValue::undefined();

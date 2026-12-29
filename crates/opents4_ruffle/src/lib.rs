@@ -25,7 +25,7 @@ use ruffle_render_wgpu::target::TextureTarget;
 use ruffle_render_wgpu::wgpu;
 
 /// Callback invoked whenever AS3 executes `ExternalInterface.call(name, ...)`.
-/// Return value kind tags: 0=Undefined, 1=Bool, 2=Number, 3=String, 4=Null, 5=Object (k=v;...).
+/// Return value kind tags: 0=Undefined, 1=Bool, 2=Number, 3=String, 4=Null, 5=Object (k=v;...), 6=Array.
 pub type ExternalCallFn = Option<
     extern "C" fn(
         userdata: *mut c_void,
@@ -146,6 +146,17 @@ impl ExternalInterfaceProvider for BridgeExternalProvider {
                             }
                         }
                         Value::Object(map)
+                    }
+                    6 => {
+                        if text.is_empty() {
+                            Value::List(Vec::new())
+                        } else {
+                            let items = text
+                                .split('\t')
+                                .map(|s| Value::String(s.to_string()))
+                                .collect();
+                            Value::List(items)
+                        }
                     }
                     _ => Value::Undefined,
                 };

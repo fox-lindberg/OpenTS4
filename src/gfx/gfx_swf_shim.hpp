@@ -69,6 +69,7 @@ enum class EiValueKind : uint32_t {
     String = 3,
     Null = 4,
     Object = 5, // Semicolon-separated k=v pairs converted to AS3 Object in Rust
+    Array = 6,  // Tab-separated items (or empty) converted to AS3 Array in Rust
 };
 
 struct EiValue {
@@ -81,6 +82,7 @@ struct EiValue {
     static EiValue from_number(double n) { return {EiValueKind::Number, std::to_string(n)}; }
     static EiValue from_string(std::string s) { return {EiValueKind::String, std::move(s)}; }
     static EiValue from_object(std::string kv_pairs) { return {EiValueKind::Object, std::move(kv_pairs)}; }
+    static EiValue from_array(std::string items = {}) { return {EiValueKind::Array, std::move(items)}; }
 };
 
 // Dispatches ExternalInterface calls from UI.package AS3 bytecode to OpenTS4.
