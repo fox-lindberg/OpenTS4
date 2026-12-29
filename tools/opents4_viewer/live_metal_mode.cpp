@@ -174,11 +174,11 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     auto open_inlot_hud_layers = [&]() {
         if (!ui_pkg_open) return;
         hud_stack.clear(gpu);
-        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieSimInfoTray, "siminfotray",        10,  HudAnchor::TopLeft,     true,  1.0f);
-        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieCameraCtrl,  "cameracontrol",      11,  HudAnchor::TopRight,    true,  1.0f);
-        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieMotivePanel, "siminfomotivepanel", 12,  HudAnchor::BottomRight, true,  1.0f);
-        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieBuildBuyNav, "buildbuynavigation", 13,  HudAnchor::BottomLeft,  true,  1.0f);
-        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieEscapeMenu,  "escapemenu",         100, HudAnchor::Center,      false, 1.0f);
+        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieSimInfoTray, "siminfotray",        10,  HudAnchor::TopLeft,     true,  0.88f,   8.0f,   8.0f);
+        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieCameraCtrl,  "cameracontrol",      11,  HudAnchor::TopRight,    true,  0.80f, -12.0f,   8.0f);
+        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieMotivePanel, "siminfomotivepanel", 12,  HudAnchor::BottomRight, false, 0.85f, -14.0f, -14.0f);
+        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieBuildBuyNav, "buildbuynavigation", 13,  HudAnchor::BottomLeft,  true,  0.82f,   8.0f,  -8.0f);
+        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieEscapeMenu,  "escapemenu",         100, HudAnchor::Center,      false, 1.00f,   0.0f,   0.0f);
     };
 
     auto begin_initial_load = [&]() {
@@ -276,7 +276,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                     } else {
                         running = false;
                     }
-                } else if (k == SDLK_TAB && game_state == GameState::InLot) {
+                } else if (k == SDLK_N && game_state == GameState::InLot) {
                     (void)hud_stack.toggle_layer("siminfomotivepanel");
                 } else if (k == SDLK_B && game_state == GameState::InLot) {
                     (void)hud_stack.toggle_layer("buildbuynavigation");

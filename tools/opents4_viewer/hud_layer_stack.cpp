@@ -116,6 +116,8 @@ void compute_anchored_rect(HudLayer& layer, float vw, float vh) noexcept {
         case HudAnchor::StretchFull:
             break;
     }
+    layer.screen_x += layer.offset_x;
+    layer.screen_y += layer.offset_y;
 }
 
 } // namespace
@@ -129,7 +131,9 @@ bool HudLayerStack::add_layer(
     int z_order,
     HudAnchor anchor,
     bool visible,
-    float scale_mul
+    float scale_mul,
+    float offset_x,
+    float offset_y
 ) {
     for (const auto& e : uipkg.entries()) {
         if (e.key.type != gfx::kResourceTypeGfxMovie || e.key.instance != movie_id) continue;
@@ -172,6 +176,8 @@ bool HudLayerStack::add_layer(
         layer->native_w = nw;
         layer->native_h = nh;
         layer->scale_mul = scale_mul;
+        layer->offset_x = offset_x;
+        layer->offset_y = offset_y;
         layer->host = std::make_unique<gfx::RuffleHost>();
 
         if (!layer->host->init(rw, rh, router) || !layer->host->load_swf(swf)) {

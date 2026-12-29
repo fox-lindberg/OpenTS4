@@ -38,6 +38,8 @@ struct HudLayer {
     float native_w = 1024.0f;
     float native_h = 768.0f;
     float scale_mul = 1.0f;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
 
     std::unique_ptr<gfx::RuffleHost> host;
     std::vector<uint8_t> rgba;
@@ -71,7 +73,9 @@ public:
         int z_order,
         HudAnchor anchor,
         bool visible = true,
-        float scale_mul = 1.0f
+        float scale_mul = 1.0f,
+        float offset_x = 0.0f,
+        float offset_y = 0.0f
     );
 
     // Toggle visibility of a named layer. Returns new visibility (false if missing).
