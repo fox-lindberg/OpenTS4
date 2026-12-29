@@ -617,13 +617,15 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
 
         hud_sprites.clear();
         hud_stack.tick_and_build_sprites(gpu, static_cast<double>(dt) * 1000.0, vw, vh, hud_sprites);
-        // Push UpdateHouseholdMoney AFTER buildbuynavigation has ticked once so
-        // SimoleonWallet/ConfigUI() has already registered its message listener.
+        // Push UpdateHouseholdMoney AFTER buildbuynavigation has been visible long enough (~300ms)
+        // for ~9 Ruffle ticks so SimoleonWallet/ConfigUI() (and GetCurrencyBucks) have finished.
+        static double bb_visible_ms = 0.0;
         static bool pushed_bb_money = false;
         static int64_t last_pushed_funds = -1;
         if (game_state == GameState::InLot && hud_stack.is_layer_visible("buildbuynavigation")) {
+            bb_visible_ms += static_cast<double>(dt) * 1000.0;
             const int64_t funds = (live_snap.funds != 0) ? live_snap.funds : 12345;
-            if (!pushed_bb_money || funds != last_pushed_funds) {
+            if (bb_visible_ms >= 300.0 && (!pushed_bb_money || funds != last_pushed_funds)) {
                 const std::string money_kv = "currentSimoleons=" + std::to_string(funds) +
                                              ";reason=0;multiFlyway=false;vfx_amount=0";
                 if (hud_stack.send_ui_message("buildbuynavigation", "UpdateHouseholdMoney", money_kv)) {
@@ -633,6 +635,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 }
             }
         } else {
+            bb_visible_ms = 0.0;
             pushed_bb_money = false;
         }
         gpu.render_frame(cam, draws, bg, sun_dir, 0.1f, 600.0f, nullptr, hud_sprites);
