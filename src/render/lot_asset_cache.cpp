@@ -9,6 +9,8 @@
 #include "assets/matd.hpp"
 #include "assets/mesh_rcol.hpp"
 #include "assets/objd_index.hpp"
+#include "assets/ldnb.hpp"
+#include "assets/lrle.hpp"
 #include "assets/rcol.hpp"
 #include "assets/rle.hpp"
 #include "assets/stbl.hpp"
@@ -332,6 +334,18 @@ const GpuTexture* LotAssetCache::get_or_load_texture(GpuRenderer& gpu, const cor
                     if (rgba[p] < 128) { has_alpha = true; break; }
                 }
                 if (!gpu.upload_rgba_texture(rh.width, rh.height, rgba.data(), has_alpha, gt, err)) {
+                    gt = {};
+                }
+            }
+        } else if (key.type == assets::kResourceTypeLrle) {
+            assets::LrleHeader lh;
+            std::vector<uint8_t> rgba;
+            if (assets::decode_lrle_rgba(raw, lh, rgba, err)) {
+                bool has_alpha = false;
+                for (size_t p = 3; p < rgba.size(); p += 4) {
+                    if (rgba[p] < 128) { has_alpha = true; break; }
+                }
+                if (!gpu.upload_rgba_texture(lh.width, lh.height, rgba.data(), has_alpha, gt, err)) {
                     gt = {};
                 }
             }

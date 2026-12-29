@@ -40,6 +40,7 @@ add_library(opents4_assets STATIC
     src/assets/geom.cpp
     src/assets/gfx.cpp
     src/assets/ldnb.cpp
+    src/assets/lrle.cpp
     src/assets/matd.cpp
     src/assets/mesh_rcol.cpp
     src/assets/objd_index.cpp

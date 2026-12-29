@@ -6,6 +6,7 @@
 #include "assets/casp.hpp"
 #include "assets/geom.hpp"
 #include "assets/ldnb.hpp"
+#include "assets/lrle.hpp"
 #include "gfx/gfx_movie.hpp"
 
 #include <cstdint>
@@ -92,20 +93,83 @@ int run_gfx_world_tests() {
         }
     }
 
-    // 2. Synthetic LDNB v3 header + table check.
+    // 2. Synthetic LDNB v3 bundle with FloorManager (20x15x5) + 24-bit BE footer.
     {
-        std::vector<uint8_t> d(64, 0);
-        std::memcpy(d.data(), "LDNB", 4);
-        const uint32_t ver = 3, cnt = 2, toff = 32, soff = 48;
-        std::memcpy(d.data() + 0x04, &ver, 4);
-        std::memcpy(d.data() + 0x10, &cnt, 4);
-        std::memcpy(d.data() + 0x14, &toff, 4);
-        std::memcpy(d.data() + 0x18, &soff, 4);
+        std::vector<uint8_t> d;
+        const uint32_t hdr_sz = 40;
+        // Section 0: FloorManager (7 B: ver=13, w=20, d=15, levels=5)
+        const std::vector<uint8_t> fm = {13, 0, 0, 0, 20, 15, 5};
+        // Section 1: 1-byte dummy section (padded so table_a_off is 8-byte aligned)
+        const std::vector<uint8_t> s1 = {0xAA};
+        const uint32_t payload_bytes = static_cast<uint32_t>(fm.size() + s1.size()); // 8
+        const uint32_t table_a_off = hdr_sz + payload_bytes; // 48 (8-byte aligned)
+        const uint32_t table_b_off = table_a_off + 2 * 8;    // 64
+        const uint32_t footer_off  = table_b_off + 3 * 12;   // 100
+
+        d.insert(d.end(), {'L', 'D', 'N', 'B'});
+        push_u32(d, 3);           // version
+        push_u32(d, 0); push_u32(d, 0); // reserved
+        push_u32(d, 2);           // entry_count
+        push_u32(d, table_a_off); // table_a_off
+        push_u32(d, footer_off);  // footer_off
+        push_u32(d, hdr_sz);      // header_size
+        push_u32(d, 2);           // table_b_count
+        push_u32(d, table_b_off); // table_b_off
+        d.insert(d.end(), fm.begin(), fm.end());
+        d.insert(d.end(), s1.begin(), s1.end());
+        // Table A (2 * 8 B)
+        push_u32(d, 1); push_u32(d, 0);
+        push_u32(d, 1); push_u32(d, 0);
+        // Table B (2 * 12 B + sentinel)
+        push_u64(d, opents4::assets::kLdnbKeyFloorManager); push_u32(d, 0);
+        push_u64(d, 0x12345678ULL); push_u32(d, 1);
+        push_u64(d, 0); push_u32(d, 2);
+        // Footer (3 * 3 B big-endian offsets relative to hdr_sz)
+        d.insert(d.end(), {0, 0, 0});
+        d.insert(d.end(), {0, 0, static_cast<uint8_t>(fm.size())});
+        d.insert(d.end(), {0, 0, static_cast<uint8_t>(payload_bytes)});
+
         opents4::assets::LdnbArchive arch;
+        opents4::assets::LdnbFloorDims dims;
         std::string err;
         if (!opents4::assets::parse_ldnb(d, arch, err) ||
-            arch.version != 3 || arch.table_count != 2 || arch.entries.size() != 2) {
-            std::cerr << "[FAIL] LDNB parse_ldnb failed: " << err << '\n';
+            arch.version != 3 || arch.table_count != 2 || arch.entries.size() != 2 ||
+            !opents4::assets::parse_ldnb_floor_dims(arch, d, dims) ||
+            dims.width != 20 || dims.depth != 15 || dims.num_levels != 5) {
+            std::cerr << "[FAIL] LDNB parse_ldnb v3 failed: " << err << '\n';
+            ++failures;
+        }
+    }
+
+    // 4. Synthetic LRLE V002 texture exercising all 3 opcodes (u8 repeat, u16 repeat, literal run).
+    {
+        std::vector<uint8_t> r;
+        r.insert(r.end(), {'L', 'R', 'L', 'E'});
+        push_u32(r, 0x32303056u); // "V002"
+        push_u16(r, 4);           // width
+        push_u16(r, 1);           // height
+        push_u32(r, 1);           // mip_count
+        push_u32(r, 0);           // mip0 offset = 0
+        push_u32(r, 3);           // palette_count = 3
+        // BGRA palette entries (little-endian 0xAARRGGBB)
+        push_u32(r, 0xFFFF0000u); // 0: opaque red
+        push_u32(r, 0xFF00FF00u); // 1: opaque green
+        push_u32(r, 0xFF0000FFu); // 2: opaque blue
+        // Stream: 1px u8 repeat (idx=0), 1px u16 repeat (idx=1), 2px literal run (idx=2,0)
+        r.push_back(static_cast<uint8_t>((1u << 3) | 2u)); r.push_back(0);
+        r.push_back(static_cast<uint8_t>((1u << 3) | 4u)); push_u16(r, 1);
+        r.push_back(static_cast<uint8_t>((2u << 2) | 1u)); r.push_back(2); r.push_back(0);
+
+        opents4::assets::LrleHeader lh;
+        std::vector<uint8_t> rgba;
+        std::string err;
+        if (!opents4::assets::decode_lrle_rgba(r, lh, rgba, err) ||
+            rgba.size() != 16 ||
+            rgba[0] != 255 || rgba[1] != 0 || rgba[2] != 0 ||
+            rgba[4] != 0 || rgba[5] != 255 || rgba[6] != 0 ||
+            rgba[8] != 0 || rgba[9] != 0 || rgba[10] != 255 ||
+            rgba[12] != 255 || rgba[13] != 0 || rgba[14] != 0) {
+            std::cerr << "[FAIL] LRLE V002 decode failed: " << err << '\n';
             ++failures;
         }
     }
