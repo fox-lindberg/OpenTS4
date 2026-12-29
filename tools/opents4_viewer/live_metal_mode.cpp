@@ -174,10 +174,11 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     auto open_inlot_hud_layers = [&]() {
         if (!ui_pkg_open) return;
         hud_stack.clear(gpu);
-        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieSimInfoTray, "siminfotray",        10,  HudAnchor::TopCenter,   true,  0.88f,   0.0f,   6.0f);
-        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieCameraCtrl,  "cameracontrol",      11,  HudAnchor::TopRight,    true,  0.82f,  -8.0f,   8.0f);
-        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieMotivePanel, "siminfomotivepanel", 12,  HudAnchor::BottomRight, false, 0.85f,  -8.0f,  -8.0f);
-        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieBuildBuyNav, "buildbuynavigation", 13,  HudAnchor::BottomLeft,  true,  0.86f,   2.0f,  -2.0f);
+        // Vanilla TS4 Live Mode vs Build/Buy layout anchored on tight visible bounds (alpha > 8).
+        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieSimInfoTray, "siminfotray",        10,  HudAnchor::BottomRight, true,  0.88f,  -4.0f,  -4.0f);
+        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieCameraCtrl,  "cameracontrol",      11,  HudAnchor::TopRight,    true,  0.82f,  -6.0f,   6.0f);
+        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieMotivePanel, "siminfomotivepanel", 12,  HudAnchor::BottomRight, false, 0.85f,  -6.0f, -76.0f);
+        (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieBuildBuyNav, "buildbuynavigation", 13,  HudAnchor::BottomLeft,  false, 0.86f,   0.0f,   0.0f);
         (void)hud_stack.add_layer(ui_pkg, shared_fonts, &ei_router, kMovieEscapeMenu,  "escapemenu",         100, HudAnchor::Center,      false, 1.00f,   0.0f,   0.0f);
     };
 

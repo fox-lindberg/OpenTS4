@@ -49,12 +49,20 @@ struct HudLayer {
     bool uploaded_once = false;
     bool logged_stats = false;
 
-    // Tight normalized [0..1] bounding box of visible pixels (alpha > 8).
+    // Tight normalized [0..1] and pixel bounding box of visible pixels (alpha > 8).
     bool has_content_bounds = false;
+    uint32_t vis_min_x = 0;
+    uint32_t vis_min_y = 0;
+    uint32_t vis_max_x = 0;
+    uint32_t vis_max_y = 0;
     float cb_x0 = 0.0f;
     float cb_y0 = 0.0f;
     float cb_x1 = 1.0f;
     float cb_y1 = 1.0f;
+    float last_scale = 1.0f;
+    float last_log_vw = -1.0f;
+    float last_log_vh = -1.0f;
+    bool logged_layout = false;
 
     // Computed window-space rectangle updated each frame.
     float screen_x = 0.0f;

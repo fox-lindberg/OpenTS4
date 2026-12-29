@@ -101,14 +101,16 @@ void compute_content_bounds(HudLayer& layer) noexcept {
         }
     }
     if (!found) return;
+    layer.vis_min_x = min_x;
+    layer.vis_min_y = min_y;
+    layer.vis_max_x = max_x + 1u;
+    layer.vis_max_y = max_y + 1u;
     layer.cb_x0 = static_cast<float>(min_x) / static_cast<float>(w);
     layer.cb_y0 = static_cast<float>(min_y) / static_cast<float>(h);
     layer.cb_x1 = static_cast<float>(max_x + 1u) / static_cast<float>(w);
     layer.cb_y1 = static_cast<float>(max_y + 1u) / static_cast<float>(h);
     layer.has_content_bounds = true;
-    std::cout << "[HudStack] '" << layer.name << "' tight bounds: ["
-              << min_x << ".." << (max_x + 1u) << ", "
-              << min_y << ".." << (max_y + 1u) << "] of " << w << "x" << h << '\n';
+    layer.logged_layout = false; // Trigger fresh layout debug log once bounds are known
 }
 
 void compute_anchored_rect(HudLayer& layer, float vw, float vh) noexcept {
@@ -117,10 +119,12 @@ void compute_anchored_rect(HudLayer& layer, float vw, float vh) noexcept {
         layer.screen_y = 0.0f;
         layer.screen_w = vw;
         layer.screen_h = vh;
+        layer.last_scale = vw / std::max(1.0f, layer.native_w);
         return;
     }
     // Uniform scale anchored to reference 1024x768 canvas so panels preserve aspect ratio.
     const float ui_scale = std::min(vw / kBaseUiWidth, vh / kBaseUiHeight) * layer.scale_mul;
+    layer.last_scale = ui_scale;
     layer.screen_w = layer.native_w * ui_scale;
     layer.screen_h = layer.native_h * ui_scale;
 
@@ -317,6 +321,23 @@ void HudLayerStack::tick_and_build_sprites(
 
         if (l->tex.tex) {
             compute_anchored_rect(*l, vw, vh);
+            if (!l->logged_layout || l->last_log_vw != vw || l->last_log_vh != vh) {
+                l->logged_layout = true;
+                l->last_log_vw = vw;
+                l->last_log_vh = vh;
+                const uint32_t bw = l->host ? l->host->width() : 0u;
+                const uint32_t bh = l->host ? l->host->height() : 0u;
+                const float vx = l->screen_x + (l->has_content_bounds ? l->cb_x0 * l->screen_w : 0.0f);
+                const float vy = l->screen_y + (l->has_content_bounds ? l->cb_y0 * l->screen_h : 0.0f);
+                const float vwd = (l->has_content_bounds ? (l->cb_x1 - l->cb_x0) : 1.0f) * l->screen_w;
+                const float vhd = (l->has_content_bounds ? (l->cb_y1 - l->cb_y0) : 1.0f) * l->screen_h;
+                std::cout << "[HudLayout] layer=" << l->name
+                          << " buf=" << bw << "x" << bh
+                          << " vis=[" << l->vis_min_x << "," << l->vis_min_y
+                          << ".." << l->vis_max_x << "," << l->vis_max_y << "]"
+                          << " dst=[" << vx << "," << vy << "," << vwd << "," << vhd << "]"
+                          << " scale=" << l->last_scale << '\n';
+            }
             render::UiSpriteDraw sp{};
             sp.texture = &l->tex;
             sp.x = l->screen_x;
