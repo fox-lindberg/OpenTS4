@@ -42,6 +42,10 @@ public:
     // Forward key events (kind: 0=down, 1=up).
     void send_key(uint32_t kind, uint32_t key_code);
 
+    // Push a UI message into AS3 CommunicationManager.SendUIMessage(msg_name, obj)
+    // via the OpenTS4.SendUIMessage ExternalInterface callback registered by bootstrap.
+    [[nodiscard]] bool send_ui_message(const std::string& msg_name, const std::string& kv_pairs);
+
     [[nodiscard]] bool available() const noexcept;
     [[nodiscard]] bool active() const noexcept { return handle_ != nullptr && loaded_; }
     [[nodiscard]] uint32_t width() const noexcept { return width_; }

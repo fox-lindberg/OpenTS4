@@ -281,6 +281,19 @@ bool HudLayerStack::has_layer(const std::string& name) const noexcept {
     return false;
 }
 
+bool HudLayerStack::send_ui_message(
+    const std::string& layer_name,
+    const std::string& msg_name,
+    const std::string& kv_pairs
+) {
+    for (auto& l : layers_) {
+        if (l->name == layer_name && l->host && l->host->active()) {
+            return l->host->send_ui_message(msg_name, kv_pairs);
+        }
+    }
+    return false;
+}
+
 void HudLayerStack::tick_and_build_sprites(
     render::GpuRenderer& gpu,
     double dt_ms,

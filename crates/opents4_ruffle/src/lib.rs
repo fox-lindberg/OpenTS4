@@ -386,6 +386,52 @@ pub extern "C" fn opents4_ruffle_send_key(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn opents4_ruffle_send_ui_message(
+    host_ptr: *mut OpenTs4RuffleHost,
+    msg_name: *const c_char,
+    kv_pairs: *const c_char,
+) -> bool {
+    if host_ptr.is_null() || msg_name.is_null() {
+        return false;
+    }
+    let host = unsafe { &mut *host_ptr };
+    let Some(player) = &host.player else {
+        return false;
+    };
+    let name = unsafe { std::ffi::CStr::from_ptr(msg_name) }
+        .to_string_lossy()
+        .to_string();
+    let kv = if kv_pairs.is_null() {
+        String::new()
+    } else {
+        unsafe { std::ffi::CStr::from_ptr(kv_pairs) }
+            .to_string_lossy()
+            .to_string()
+    };
+    let mut map = std::collections::BTreeMap::new();
+    for pair in kv.split(';') {
+        if let Some((k, v)) = pair.split_once('=') {
+            let val = if v == "true" {
+                Value::Bool(true)
+            } else if v == "false" {
+                Value::Bool(false)
+            } else if let Ok(n) = v.parse::<f64>() {
+                Value::Number(n)
+            } else {
+                Value::String(v.to_string())
+            };
+            map.insert(k.to_string(), val);
+        }
+    }
+    let mut p = player.lock().unwrap();
+    let _ = p.call_internal_interface(
+        "OpenTS4.SendUIMessage",
+        [Value::String(name), Value::Object(map)],
+    );
+    true
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn opents4_ruffle_destroy(host_ptr: *mut OpenTs4RuffleHost) {
     if !host_ptr.is_null() {
         unsafe {

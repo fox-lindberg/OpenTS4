@@ -85,6 +85,11 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
         "ExternalInterface",          // 17
         "call",                       // 18
         "OpenTS4.GetLocString",       // 19
+        "addCallback",                // 20
+        "OpenTS4.SendUIMessage",      // 21
+        "olympus.io",                 // 22
+        "CommunicationManager",       // 23
+        "SendUIMessage",              // 24
     };
     constexpr uint32_t S_NS_LOC = 1;
     constexpr uint32_t S_LOCKEY = 2;
@@ -105,6 +110,11 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     constexpr uint32_t S_EI = 17;
     constexpr uint32_t S_CALL = 18;
     constexpr uint32_t S_GET_LOC = 19;
+    constexpr uint32_t S_ADD_CB = 20;
+    constexpr uint32_t S_SEND_MSG_CB = 21;
+    constexpr uint32_t S_NS_IO = 22;
+    constexpr uint32_t S_COMM_MGR = 23;
+    constexpr uint32_t S_SEND_UI_MSG = 24;
 
     // Namespace pool (1-indexed).
     // 1: PackageNamespace("")
@@ -112,11 +122,13 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     // 3: PackageNamespace("olympus.utils")
     // 4: Namespace("http://adobe.com/AS3/2006/builtin")
     // 5: PackageNamespace("flash.external")
+    // 6: PackageNamespace("olympus.io")
     constexpr uint32_t NS_EMPTY = 1;
     constexpr uint32_t NS_LOC = 2;
     constexpr uint32_t NS_UTILS = 3;
     constexpr uint32_t NS_AS3 = 4;
     constexpr uint32_t NS_EXT = 5;
+    constexpr uint32_t NS_IO = 6;
 
     // Namespace set pool (1-indexed).
     // 1: [NS_EMPTY, NS_AS3] for uint.toString(16)
@@ -133,6 +145,9 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     constexpr uint32_t MN_TOSTR = 8;         // Multiname("toString", NSS_TOSTR)
     constexpr uint32_t MN_EI = 9;            // QName(NS_EXT, "ExternalInterface")
     constexpr uint32_t MN_CALL = 10;         // QName(NS_EMPTY, "call")
+    constexpr uint32_t MN_ADD_CB = 11;       // QName(NS_EMPTY, "addCallback")
+    constexpr uint32_t MN_COMM_MGR = 12;     // QName(NS_IO, "CommunicationManager")
+    constexpr uint32_t MN_SEND_UI_MSG = 13;  // QName(NS_EMPTY, "SendUIMessage")
 
     // Methods:
     //   0: script_init()
@@ -140,11 +155,13 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     //   2: tag_for_hash_fallback(h)
     //   3: tag_hash_name_fallback(h)
     //   4: tag_category_fallback(t)
+    //   5: send_ui_msg(msgName, msgObj)
     constexpr uint32_t M_INIT = 0;
     constexpr uint32_t M_LOC = 1;
     constexpr uint32_t M_TAG_HASH = 2;
     constexpr uint32_t M_TAG_NAME = 3;
     constexpr uint32_t M_TAG_CAT = 4;
+    constexpr uint32_t M_SEND_MSG = 5;
 
     // Body 0: script_init()
     AbcMethodBody b_init;
@@ -171,6 +188,17 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
         b_init.code.push_back(0x40); write_u30(b_init.code, M_TAG_CAT);
         b_init.code.push_back(0x61); write_u30(b_init.code, MN_TAG_CAT);
     }
+    // Ensure CommunicationManager.instance exists (its constructor assigns instance = this)
+    // so AddMessageListener and OpenTS4.SendUIMessage work in standalone Ruffle movies.
+    b_init.code.push_back(0x5D); write_u30(b_init.code, MN_COMM_MGR);
+    b_init.code.push_back(0x4A); write_u30(b_init.code, MN_COMM_MGR); write_u30(b_init.code, 0);
+    b_init.code.push_back(0x29); // pop
+    // Register ExternalInterface.addCallback("OpenTS4.SendUIMessage", send_ui_msg)
+    // so C++ can push real UI messages (e.g. UpdateHouseholdMoney) into CommunicationManager.
+    b_init.code.push_back(0x60); write_u30(b_init.code, MN_EI);
+    b_init.code.push_back(0x2C); write_u30(b_init.code, S_SEND_MSG_CB);
+    b_init.code.push_back(0x40); write_u30(b_init.code, M_SEND_MSG);
+    b_init.code.push_back(0x4F); write_u30(b_init.code, MN_ADD_CB); write_u30(b_init.code, 2);
     b_init.code.push_back(0x47); // returnvoid
 
     // Body 1: loc_fallback(k) -> STBL lookup via ExternalInterface.call("OpenTS4.GetLocString", h),
@@ -275,7 +303,20 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     b_tag_cat.code.push_back(0x74); // convert_u
     b_tag_cat.code.push_back(0x48); // returnvalue
 
-    const AbcMethodBody bodies[] = {b_init, b_loc, b_tag_hash, b_tag_name, b_tag_cat};
+    // Body 5: send_ui_msg(msgName, msgObj) -> CommunicationManager.SendUIMessage(msgName, msgObj)
+    AbcMethodBody b_send_msg;
+    b_send_msg.method_idx = M_SEND_MSG;
+    b_send_msg.max_stack = 4;
+    b_send_msg.local_count = 3; // 0=this, 1=msgName, 2=msgObj
+    b_send_msg.code.push_back(0xD0); // getlocal_0
+    b_send_msg.code.push_back(0x30); // pushscope
+    b_send_msg.code.push_back(0x60); write_u30(b_send_msg.code, MN_COMM_MGR);
+    b_send_msg.code.push_back(0xD1); // getlocal_1
+    b_send_msg.code.push_back(0xD2); // getlocal_2
+    b_send_msg.code.push_back(0x4F); write_u30(b_send_msg.code, MN_SEND_UI_MSG); write_u30(b_send_msg.code, 2);
+    b_send_msg.code.push_back(0x47); // returnvoid
+
+    const AbcMethodBody bodies[] = {b_init, b_loc, b_tag_hash, b_tag_name, b_tag_cat, b_send_msg};
 
     // Assemble DoABC2 payload: flags(u32=0), name(NUL-terminated), ABC bytecode.
     std::vector<uint8_t> out;
@@ -300,19 +341,20 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     }
 
     // Namespaces
-    write_u30(out, 6u);
+    write_u30(out, 7u);
     out.push_back(0x16); write_u30(out, S_EMPTY);    // 1: PackageNamespace("")
     out.push_back(0x16); write_u30(out, S_NS_LOC);   // 2: PackageNamespace("olympus.localization")
     out.push_back(0x16); write_u30(out, S_NS_UTILS); // 3: PackageNamespace("olympus.utils")
     out.push_back(0x08); write_u30(out, S_AS3_NS);   // 4: Namespace("http://adobe.com/AS3/2006/builtin")
     out.push_back(0x16); write_u30(out, S_NS_EXT);   // 5: PackageNamespace("flash.external")
+    out.push_back(0x16); write_u30(out, S_NS_IO);    // 6: PackageNamespace("olympus.io")
 
     // Namespace sets
     write_u30(out, 2u);
     write_u30(out, 2u); write_u30(out, NS_EMPTY); write_u30(out, NS_AS3); // 1: NSS_TOSTR
 
     // Multinames
-    write_u30(out, 11u);
+    write_u30(out, 14u);
     out.push_back(0x07); write_u30(out, NS_LOC);   write_u30(out, S_LOCKEY);       // 1
     out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_LOCFUNC);      // 2
     out.push_back(0x07); write_u30(out, NS_UTILS); write_u30(out, S_TAGS);         // 3
@@ -323,9 +365,12 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     out.push_back(0x09); write_u30(out, S_TOSTR);  write_u30(out, NSS_TOSTR);      // 8
     out.push_back(0x07); write_u30(out, NS_EXT);   write_u30(out, S_EI);           // 9
     out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_CALL);         // 10
+    out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_ADD_CB);       // 11
+    out.push_back(0x07); write_u30(out, NS_IO);    write_u30(out, S_COMM_MGR);     // 12
+    out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_SEND_UI_MSG);  // 13
 
-    // Method signatures (5 methods)
-    write_u30(out, 5u);
+    // Method signatures (6 methods)
+    write_u30(out, 6u);
     // Method 0: () -> *
     write_u30(out, 0u); write_u30(out, 0u); write_u30(out, 0u); out.push_back(0u);
     // Methods 1..4: (*) -> *
@@ -336,6 +381,13 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
         write_u30(out, 0u); // name = ""
         out.push_back(0u);  // flags = 0
     }
+    // Method 5: (*, *) -> *
+    write_u30(out, 2u);
+    write_u30(out, 0u); // return_type = *
+    write_u30(out, 0u); // param[0] = *
+    write_u30(out, 0u); // param[1] = *
+    write_u30(out, 0u); // name = ""
+    out.push_back(0u);  // flags = 0
 
     // Metadata (0) & classes (0)
     write_u30(out, 0u);
@@ -346,8 +398,8 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     write_u30(out, M_INIT);
     write_u30(out, 0u);
 
-    // Method bodies (5)
-    write_u30(out, 5u);
+    // Method bodies (6)
+    write_u30(out, 6u);
     for (const auto& b : bodies) {
         write_u30(out, b.method_idx);
         write_u30(out, b.max_stack);

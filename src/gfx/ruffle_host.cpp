@@ -24,6 +24,7 @@ void opents4_ruffle_tick(void* handle, double dt_ms);
 bool opents4_ruffle_render_rgba(void* handle, uint8_t* out_rgba, size_t out_len);
 void opents4_ruffle_send_mouse(void* handle, uint32_t kind, double x, double y, uint32_t button);
 void opents4_ruffle_send_key(void* handle, uint32_t kind, uint32_t key_code);
+bool opents4_ruffle_send_ui_message(void* handle, const char* msg_name, const char* kv_pairs);
 void opents4_ruffle_destroy(void* handle);
 } // extern "C"
 
@@ -146,6 +147,18 @@ void RuffleHost::send_key(uint32_t kind, uint32_t key_code) {
     }
 #else
     (void)kind; (void)key_code;
+#endif
+}
+
+bool RuffleHost::send_ui_message(const std::string& msg_name, const std::string& kv_pairs) {
+#ifdef OPENTS4_WITH_RUFFLE
+    if (handle_ && loaded_) {
+        return opents4_ruffle_send_ui_message(handle_, msg_name.c_str(), kv_pairs.c_str());
+    }
+    return false;
+#else
+    (void)msg_name; (void)kv_pairs;
+    return false;
 #endif
 }
 
