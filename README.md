@@ -85,6 +85,13 @@ ctest --test-dir build --output-on-failure
 ## Documentation
 - [docs/architecture_graph.md](docs/architecture_graph.md) — Layered architecture diagram and native module map.
 - [Blockers.md](Blockers.md) — Running log of resolved and active compatibility blockers.
+- [third-party-apps.md](third-party-apps.md) — Third-party libraries and attribution (including Ruffle).
+
+## Acknowledgments & Third-Party Licenses
+OpenTS4 embeds [Ruffle](https://github.com/ruffle-rs/ruffle) (`v0.7.1`, unmodified upstream crates `ruffle_common`, `ruffle_core`, and `ruffle_render_wgpu`) through its own bridge crate `opents4_ruffle` (`crates/opents4_ruffle/`) to execute rewritten Scaleform UI movies. OpenTS4 is **not** an official Ruffle build or fork; please report Scaleform UI issues to OpenTS4 rather than upstream Ruffle.
+
+* **Upstream Project:** [ruffle-rs/ruffle](https://github.com/ruffle-rs/ruffle)
+* **Upstream License:** Dual-licensed under MIT and Apache 2.0 (used here under the **MIT License**). See [LICENSE-RUFFLE](LICENSE-RUFFLE) and [third-party-apps.md](third-party-apps.md) for full copyright and license details.
 
 ## License
 Released under the [GNU General Public License v3.0 (GPLv3)](LICENSE).
