@@ -13,6 +13,7 @@
 
 #include "assets/architecture.hpp"
 #include "assets/dbpf.hpp"
+#include "assets/stbl.hpp"
 #include "audio/audio_engine.hpp"
 #include "gfx/compacted_font.hpp"
 #include "gfx/gfx_swf_shim.hpp"
@@ -32,6 +33,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace opents4::viewer {
@@ -121,11 +123,45 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     HudState hud{};
     hud.saves = paths.saves;
 
-    // Persistent UI.package handle + shared fonts + ExternalInterface router + multi-layer Ruffle stack.
+    // Persistent UI.package handle + shared fonts + STBL lookup + multi-layer Ruffle stack.
     assets::DbpfPackage ui_pkg;
     bool ui_pkg_open = false;
     std::vector<gfx::CompactedFontEntry> shared_fonts;
+    std::unordered_map<uint32_t, std::string> loc_strings;
+    if (!app_dir.empty()) {
+        const std::string stbl_pkg_path = app_dir + "/Data/Client/Strings_ENG_US.package";
+        assets::DbpfPackage stbl_pkg;
+        std::string serr;
+        if (stbl_pkg.open(stbl_pkg_path, serr)) {
+            size_t stbl_tables = 0;
+            for (const auto& se : stbl_pkg.entries()) {
+                if (se.key.type != assets::kResourceTypeStbl) continue;
+                std::vector<uint8_t> sraw;
+                if (!stbl_pkg.read_entry(se, sraw, serr)) continue;
+                assets::StringTable table;
+                if (!table.parse(sraw, serr)) continue;
+                for (const auto& [k, v] : table.entries()) {
+                    loc_strings.emplace(k, v);
+                }
+                ++stbl_tables;
+            }
+            std::cout << "[OpenTS4 STBL] Loaded " << loc_strings.size()
+                      << " English strings from " << stbl_tables << " tables\n";
+        }
+    }
     gfx::ExternalInterfaceRouter ei_router;
+    ei_router.register_query("OpenTS4.GetLocString", [&](const std::string& args) -> gfx::EiValue {
+        uint32_t key = 0;
+        try {
+            key = static_cast<uint32_t>(std::stoul(args));
+        } catch (...) {
+            return gfx::EiValue::undefined();
+        }
+        if (auto it = loc_strings.find(key); it != loc_strings.end()) {
+            return gfx::EiValue::from_string(it->second);
+        }
+        return gfx::EiValue::undefined();
+    });
     ei_router.register_command("ui.dialog.respond", [](const std::string& args) {
         std::cout << "[Ruffle EI] ui.dialog.respond(" << args << ")\n";
     });
@@ -152,14 +188,19 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         const std::string rest = (tab == std::string::npos) ? std::string{} : args.substr(tab + 1);
 
         if (svc == "GetGameState") {
-            const char* st = "MainMenu";
-            if (game_state == GameState::LoadingInitial) st = "LoadingInitial";
-            else if (game_state == GameState::LoadingLot) st = "LoadingLot";
-            else if (game_state == GameState::InLot) {
-                st = hud_stack.is_layer_visible("buildbuynavigation") ? "BuildBuy" : "InLot";
+            // Return exact olympus.constants::GameStates FNV32 uint hashes.
+            constexpr uint32_t kStateStartup  = 2530218128u; // 0x96d01090
+            constexpr uint32_t kStateMainMenu = 1273744144u; // 0x4bebcb10
+            constexpr uint32_t kStatePlay     = 270579719u;  // 0x1020b807
+            constexpr uint32_t kStateBuild    = 2919482169u; // 0xae03c339
+            uint32_t st = kStateMainMenu;
+            if (game_state == GameState::IntroMovie || game_state == GameState::LoadingInitial) {
+                st = kStateStartup;
+            } else if (game_state == GameState::LoadingLot || game_state == GameState::InLot) {
+                st = hud_stack.is_layer_visible("buildbuynavigation") ? kStateBuild : kStatePlay;
             }
-            std::cout << "[CallGameService] GetGameState -> \"" << st << "\"\n";
-            return gfx::EiValue::from_string(st);
+            std::cout << "[CallGameService] GetGameState -> " << st << '\n';
+            return gfx::EiValue::from_number(static_cast<double>(st));
         }
         if (svc == "GetCurrencyBucks") {
             if (live_snap.funds == 0) {
@@ -195,13 +236,21 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             std::ostringstream obj;
             obj << "id=" << loaded_venue_id
                 << ";venueId=" << loaded_venue_id
+                << ";venueKey=" << loaded_venue_id
                 << ";instance=" << loaded_venue_id
                 << ";type=0;group=0";
             std::cout << "[CallGameService] BBGetCurrentVenue -> Object{" << obj.str() << "}\n";
             return gfx::EiValue::from_object(obj.str());
         }
-        if (svc == "SetTextFieldInput") {
+        if (svc == "BBGetVenueInfo") {
+            // VenueInfo slots parsed by OlympusObject.ParseObject() (no allowsSmallBusiness slot).
+            return gfx::EiValue::from_object("venueType=0;venueFlags=0;isFulfilled=true");
+        }
+        if (svc == "SetTextFieldInput" || svc == "MarkElementVisibility" || svc == "LoadUISettingsFromFile") {
             return gfx::EiValue::undefined();
+        }
+        if (svc == "GetDisabledTutorialElements") {
+            return gfx::EiValue::from_object("");
         }
         std::cout << "[CallGameService UNHANDLED] " << svc << "(" << rest << ")\n";
         return gfx::EiValue::undefined();

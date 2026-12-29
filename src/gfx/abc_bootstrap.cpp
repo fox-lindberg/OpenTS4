@@ -81,6 +81,10 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
         "]",                          // 13
         "tag_",                       // 14
         "",                           // 15 (explicit empty string for pushstring)
+        "flash.external",             // 16
+        "ExternalInterface",          // 17
+        "call",                       // 18
+        "OpenTS4.GetLocString",       // 19
     };
     constexpr uint32_t S_NS_LOC = 1;
     constexpr uint32_t S_LOCKEY = 2;
@@ -97,16 +101,22 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     constexpr uint32_t S_SUFFIX = 13;
     constexpr uint32_t S_TAG_PREFIX = 14;
     constexpr uint32_t S_EMPTY = 15;
+    constexpr uint32_t S_NS_EXT = 16;
+    constexpr uint32_t S_EI = 17;
+    constexpr uint32_t S_CALL = 18;
+    constexpr uint32_t S_GET_LOC = 19;
 
     // Namespace pool (1-indexed).
     // 1: PackageNamespace("")
     // 2: PackageNamespace("olympus.localization")
     // 3: PackageNamespace("olympus.utils")
     // 4: Namespace("http://adobe.com/AS3/2006/builtin")
+    // 5: PackageNamespace("flash.external")
     constexpr uint32_t NS_EMPTY = 1;
     constexpr uint32_t NS_LOC = 2;
     constexpr uint32_t NS_UTILS = 3;
     constexpr uint32_t NS_AS3 = 4;
+    constexpr uint32_t NS_EXT = 5;
 
     // Namespace set pool (1-indexed).
     // 1: [NS_EMPTY, NS_AS3] for uint.toString(16)
@@ -121,6 +131,8 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     constexpr uint32_t MN_TAG_CAT = 6;       // QName(NS_EMPTY, "sGetTagCategoryForTagFunc")
     constexpr uint32_t MN_HASH = 7;          // QName(NS_EMPTY, "hash")
     constexpr uint32_t MN_TOSTR = 8;         // Multiname("toString", NSS_TOSTR)
+    constexpr uint32_t MN_EI = 9;            // QName(NS_EXT, "ExternalInterface")
+    constexpr uint32_t MN_CALL = 10;         // QName(NS_EMPTY, "call")
 
     // Methods:
     //   0: script_init()
@@ -161,33 +173,63 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     }
     b_init.code.push_back(0x47); // returnvoid
 
-    // Body 1: loc_fallback(k) -> "[0xHEX]" or ""
+    // Body 1: loc_fallback(k) -> STBL lookup via ExternalInterface.call("OpenTS4.GetLocString", h),
+    // falling back to "[0xHEX]" on miss or "" if k/hash is null/zero.
     AbcMethodBody b_loc;
     b_loc.method_idx = M_LOC;
     b_loc.max_stack = 5;
-    b_loc.local_count = 2;
+    b_loc.local_count = 3; // 0=this, 1=k, 2=hash
+    auto patch_s24 = [&](size_t jmp_pos, size_t target_pos) {
+        const int32_t rel = static_cast<int32_t>(target_pos - (jmp_pos + 3));
+        b_loc.code[jmp_pos + 0] = static_cast<uint8_t>(rel & 0xFF);
+        b_loc.code[jmp_pos + 1] = static_cast<uint8_t>((rel >> 8) & 0xFF);
+        b_loc.code[jmp_pos + 2] = static_cast<uint8_t>((rel >> 16) & 0xFF);
+    };
     b_loc.code.push_back(0xD0); // getlocal_0
     b_loc.code.push_back(0x30); // pushscope
     b_loc.code.push_back(0xD1); // getlocal_1
     b_loc.code.push_back(0x12); // iffalse ret_empty
-    const size_t loc_jmp_pos = b_loc.code.size();
-    write_s24(b_loc.code, 0);
-    const size_t loc_after_jmp = b_loc.code.size();
+    const size_t j_empty1 = b_loc.code.size(); write_s24(b_loc.code, 0);
+    b_loc.code.push_back(0xD1); // getlocal_1
+    b_loc.code.push_back(0x66); write_u30(b_loc.code, MN_HASH); // .hash
+    b_loc.code.push_back(0x74); // convert_u
+    b_loc.code.push_back(0x2A); // dup
+    b_loc.code.push_back(0x12); // iffalse pop_ret_empty
+    const size_t j_empty2 = b_loc.code.size(); write_s24(b_loc.code, 0);
+    b_loc.code.push_back(0xD6); // setlocal_2 (hash)
+    // Call ExternalInterface.call("OpenTS4.GetLocString", hash)
+    b_loc.code.push_back(0x60); write_u30(b_loc.code, MN_EI);
+    b_loc.code.push_back(0x2C); write_u30(b_loc.code, S_GET_LOC);
+    b_loc.code.push_back(0xD2); // getlocal_2
+    b_loc.code.push_back(0x46); write_u30(b_loc.code, MN_CALL); write_u30(b_loc.code, 2);
+    b_loc.code.push_back(0x2A); // dup
+    b_loc.code.push_back(0x12); // iffalse pop_fallback
+    const size_t j_fb1 = b_loc.code.size(); write_s24(b_loc.code, 0);
+    b_loc.code.push_back(0x85); // coerce_s
+    b_loc.code.push_back(0x2A); // dup
+    b_loc.code.push_back(0x12); // iffalse pop_fallback
+    const size_t j_fb2 = b_loc.code.size(); write_s24(b_loc.code, 0);
+    b_loc.code.push_back(0x48); // returnvalue (STBL hit!)
+    // pop_fallback:
+    const size_t fb_pos = b_loc.code.size();
+    patch_s24(j_fb1, fb_pos);
+    patch_s24(j_fb2, fb_pos);
+    b_loc.code.push_back(0x29); // pop
     b_loc.code.push_back(0x2C); write_u30(b_loc.code, S_PREFIX); // "[0x"
-    b_loc.code.push_back(0xD1);                                   // getlocal_1
-    b_loc.code.push_back(0x66); write_u30(b_loc.code, MN_HASH);  // .hash
-    b_loc.code.push_back(0x74);                                   // convert_u
+    b_loc.code.push_back(0xD2);                                   // getlocal_2 (hash)
     b_loc.code.push_back(0x24); b_loc.code.push_back(16);        // pushbyte 16
     b_loc.code.push_back(0x46); write_u30(b_loc.code, MN_TOSTR); write_u30(b_loc.code, 1);
     b_loc.code.push_back(0xA0);                                   // add
     b_loc.code.push_back(0x2C); write_u30(b_loc.code, S_SUFFIX); // "]"
     b_loc.code.push_back(0xA0);                                   // add
     b_loc.code.push_back(0x48);                                   // returnvalue
-    const size_t loc_empty_pos = b_loc.code.size();
-    const int32_t loc_rel = static_cast<int32_t>(loc_empty_pos - loc_after_jmp);
-    b_loc.code[loc_jmp_pos + 0] = static_cast<uint8_t>(loc_rel & 0xFF);
-    b_loc.code[loc_jmp_pos + 1] = static_cast<uint8_t>((loc_rel >> 8) & 0xFF);
-    b_loc.code[loc_jmp_pos + 2] = static_cast<uint8_t>((loc_rel >> 16) & 0xFF);
+    // pop_ret_empty:
+    const size_t pop_empty_pos = b_loc.code.size();
+    patch_s24(j_empty2, pop_empty_pos);
+    b_loc.code.push_back(0x29); // pop
+    // ret_empty:
+    const size_t empty_pos = b_loc.code.size();
+    patch_s24(j_empty1, empty_pos);
     b_loc.code.push_back(0x2C); write_u30(b_loc.code, S_EMPTY);  // ""
     b_loc.code.push_back(0x48);                                   // returnvalue
 
@@ -258,18 +300,19 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     }
 
     // Namespaces
-    write_u30(out, 5u);
+    write_u30(out, 6u);
     out.push_back(0x16); write_u30(out, S_EMPTY);    // 1: PackageNamespace("")
     out.push_back(0x16); write_u30(out, S_NS_LOC);   // 2: PackageNamespace("olympus.localization")
     out.push_back(0x16); write_u30(out, S_NS_UTILS); // 3: PackageNamespace("olympus.utils")
     out.push_back(0x08); write_u30(out, S_AS3_NS);   // 4: Namespace("http://adobe.com/AS3/2006/builtin")
+    out.push_back(0x16); write_u30(out, S_NS_EXT);   // 5: PackageNamespace("flash.external")
 
     // Namespace sets
     write_u30(out, 2u);
     write_u30(out, 2u); write_u30(out, NS_EMPTY); write_u30(out, NS_AS3); // 1: NSS_TOSTR
 
     // Multinames
-    write_u30(out, 9u);
+    write_u30(out, 11u);
     out.push_back(0x07); write_u30(out, NS_LOC);   write_u30(out, S_LOCKEY);       // 1
     out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_LOCFUNC);      // 2
     out.push_back(0x07); write_u30(out, NS_UTILS); write_u30(out, S_TAGS);         // 3
@@ -278,6 +321,8 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_TAG_CAT);      // 6
     out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_HASH);         // 7
     out.push_back(0x09); write_u30(out, S_TOSTR);  write_u30(out, NSS_TOSTR);      // 8
+    out.push_back(0x07); write_u30(out, NS_EXT);   write_u30(out, S_EI);           // 9
+    out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_CALL);         // 10
 
     // Method signatures (5 methods)
     write_u30(out, 5u);
