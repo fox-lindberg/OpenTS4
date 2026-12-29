@@ -92,7 +92,7 @@ void draw_box_3d(
 
 int main(int argc, char** argv) {
     int connect_port = 0;
-    std::string app_dir = "/Applications/EA Games/The Sims 4.app/Contents";
+    std::string app_dir;
     std::string packs_dir;
     std::string save_path;
     bool legacy_wireframe = false;
@@ -111,7 +111,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (connect_port > 0 && !legacy_wireframe) {
+    // Default startup launches the full Metal GameState pipeline with zero CLI args.
+    if (!legacy_wireframe) {
         opents4::viewer::LiveMetalOptions opts{};
         opts.connect_port = connect_port;
         opts.app_dir = app_dir;

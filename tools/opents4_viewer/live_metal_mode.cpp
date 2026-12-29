@@ -1,22 +1,20 @@
 // tools/opents4_viewer/live_metal_mode.cpp
 //
-// Metal (SDL_GPU) live lot renderer connecting to opents4_pyboot over localhost TCP.
-// Integrates:
-//   - P1: Real textured MODL/MATD/DST furniture with quaternion TRS transforms
-//   - P5: Clean-room 2D Metal HUD (Skewer, Needs, Clock, Funds, Options, Pause Menu)
-//   - P6: Spinning 3D plumbob Loading screen, Main Menu, and SDL3 AudioEngine SFX
-//   - P7: Build/Buy mode + safe DBPF 2.1 Save Copy export (never overwrites user save)
+// Hardware-accelerated Metal (SDL_GPU) viewer with zero-CLI auto-discovery
+// and full top-level GameState startup pipeline:
+//   IntroMovie -> LoadingInitial (async DBPF mount) -> MainMenu (save select)
+//   -> LoadingLot (async LDNB v3 + ZoneObjectData parse) -> InLot (Metal 3D + HUD)
 
 #include "live_metal_mode.hpp"
+#include "auto_discovery.hpp"
+#include "game_state.hpp"
 #include "hud_overlay.hpp"
+#include "save_lot_loader.hpp"
 
 #include "assets/architecture.hpp"
-#include "assets/dbpf.hpp"
 #include "assets/dbpf_writer.hpp"
-#include "assets/ldnb.hpp"
 #include "audio/audio_engine.hpp"
 #include "protocol/live_snapshot.hpp"
-#include "protocol/proto_wire.hpp"
 #include "protocol/tcp_line_client.hpp"
 #include "render/camera.hpp"
 #include "render/gpu_renderer.hpp"
@@ -25,14 +23,25 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <vector>
 
 namespace opents4::viewer {
+
+namespace {
+
+template <typename T>
+bool future_ready(const std::future<T>& f) {
+    return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+} // namespace
 
 int run_live_metal_viewer(const LiveMetalOptions& opts) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -67,14 +76,6 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         SDL_Quit();
         return 1;
     }
-    if (!opts.app_dir.empty()) {
-        std::string merr;
-        if (!cache.mount_archives(opts.app_dir, opts.packs_dir, merr)) {
-            std::cerr << "[OpenTS4 Live] Warning: " << merr << " (using placeholder cubes)\n";
-        } else {
-            (void)cache.load_sim_body_geom(gpu);
-        }
-    }
 
     audio::AudioEngine audio_engine;
     std::string aerr;
@@ -82,100 +83,53 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         std::cerr << "[OpenTS4 Audio] Disabled: " << aerr << '\n';
     }
 
-    // Optional read-only LDNB v3 lot architecture loader (walls & floors).
-    // Reloads automatically if the connected live zone_id changes.
-    assets::LotArchitecture lot_arch;
-    bool has_lot_arch = false;
-    uint64_t arch_zone_id = UINT64_MAX;
-    int32_t arch_built_level = -999;
-    render::GpuMesh arch_wall_mesh{};
-    render::GpuMesh arch_floor_mesh{};
-    auto load_lot_architecture = [&](uint64_t target_zone_id) {
-        if (opts.save_path.empty()) return;
-        arch_zone_id = target_zone_id;
-        assets::DbpfPackage spkg;
-        std::string serr;
-        if (!spkg.open(opts.save_path, serr)) {
-            std::cerr << "[OpenTS4 LDNB] Failed to open save '" << opts.save_path << "': " << serr << '\n';
-            return;
-        }
-        const assets::DbpfEntry* exact_zone = nullptr;
-        const assets::DbpfEntry* best_zone = nullptr;
-        for (const auto& e : spkg.entries()) {
-            if (e.key.type != 0x00000006u) continue;
-            if (target_zone_id != 0 && e.key.instance == target_zone_id) {
-                exact_zone = &e;
-                break;
-            }
-            if (!best_zone || e.mem_size > best_zone->mem_size) {
-                best_zone = &e;
-            }
-        }
-        const assets::DbpfEntry* chosen = exact_zone ? exact_zone : best_zone;
-        if (!chosen) return;
-        std::vector<uint8_t> zraw;
-        if (!spkg.read_entry(*chosen, zraw, serr)) return;
-        std::vector<uint8_t> abytes;
-        protocol::ProtoReader zr(zraw);
-        protocol::ProtoField zf;
-        while (zr.read_next(zf, serr)) {
-            if (zf.field_number == 2) {
-                abytes.assign(zf.bytes.begin(), zf.bytes.end());
-                break;
-            }
-        }
-        assets::LdnbArchive ldnb;
-        assets::LdnbFloorDims dims;
-        if (!abytes.empty() && assets::parse_ldnb(abytes, ldnb, serr) &&
-            assets::parse_ldnb_floor_dims(ldnb, abytes, dims)) {
-            std::vector<assets::LdnbFloorPatternEntry> fpm;
-            assets::LdnbFloorPatternLayer fpl;
-            assets::LdnbFloorElevationLayer fel;
-            assets::LdnbWallGraph wg;
-            std::string lerr;
-            const bool has_fpm = assets::parse_ldnb_floor_pattern_map(ldnb, abytes, fpm, lerr);
-            const bool has_fpl = assets::parse_ldnb_floor_pattern_layer(ldnb, abytes, dims, fpl, lerr);
-            const bool has_fel = assets::parse_ldnb_floor_elevation_layer(ldnb, abytes, fel, lerr);
-            const bool has_wg  = assets::parse_ldnb_wall_graph(ldnb, abytes, wg, lerr);
-            assets::build_architecture_from_ldnb(
-                dims,
-                has_fpl ? &fpl : nullptr,
-                has_wg ? &wg : nullptr,
-                lot_arch);
-            has_lot_arch = !lot_arch.floors.empty() || !lot_arch.walls.empty();
-            arch_built_level = -999; // force mesh rebuild on next frame
-            std::cout << "[OpenTS4 LDNB] zone=0x" << std::hex << chosen->key.instance << std::dec
-                      << (exact_zone ? " [exact]" : " [largest fallback]")
-                      << " " << static_cast<int>(dims.width) << "x"
-                      << static_cast<int>(dims.depth) << "x" << static_cast<int>(dims.num_levels)
-                      << " floors=" << lot_arch.floors.size()
-                      << " walls=" << lot_arch.walls.size()
-                      << " patterns=" << (has_fpm ? fpm.size() : 0)
-                      << " elev_valid=" << (has_fel ? fel.valid_count : 0)
-                      << " elev_nan=" << (has_fel ? fel.nan_count : 0) << '\n';
-        }
-    };
-    load_lot_architecture(0);
+    // Zero-CLI discovery of installed TS4 app, DLC packs, and Slot_*.save files.
+    DiscoveredPaths paths = discover_ts4_paths();
+    const std::string app_dir = opts.app_dir.empty() ? paths.app_dir : opts.app_dir;
+    const std::string packs_dir = opts.packs_dir.empty() ? paths.packs_dir : opts.packs_dir;
+    std::cout << "[OpenTS4] app_dir='" << app_dir << "' saves=" << paths.saves.size() << '\n';
 
+    // Optional localhost live server connection (only when --connect is explicitly passed).
     protocol::TcpLineClient client;
     protocol::LiveSnapshot live_snap;
     protocol::LiveSnapshot pending_snap;
     std::vector<std::string> lines;
-    if (client.connect_localhost(opts.connect_port)) {
-        std::cout << "[OpenTS4 Live] Connected to opents4_pyboot on 127.0.0.1:" << opts.connect_port << '\n';
-    } else {
-        std::cout << "[OpenTS4 Live] Waiting for opents4_pyboot on 127.0.0.1:" << opts.connect_port << "...\n";
+    if (opts.connect_port > 0) {
+        if (client.connect_localhost(opts.connect_port)) {
+            std::cout << "[OpenTS4 Live] Connected to opents4_pyboot on 127.0.0.1:" << opts.connect_port << '\n';
+        } else {
+            std::cout << "[OpenTS4 Live] Waiting for opents4_pyboot on 127.0.0.1:" << opts.connect_port << "...\n";
+        }
     }
 
     render::OrbitCamera cam;
-    cam.target = {0.0f, 1.0f, 0.0f};
-    cam.distance = 32.0f;
+    cam.target = {25.0f, 1.0f, 25.0f};
+    cam.distance = 36.0f;
     cam.pitch = 0.58f;
     cam.yaw = 0.78f;
 
+    GameState game_state = GameState::IntroMovie;
     HudState hud{};
     hud.screen = ViewerScreen::Loading;
+    hud.loading_label = "STARTING... (CLICK OR PRESS ANY KEY TO SKIP)";
+    hud.saves = paths.saves;
     render::UiBatch ui_batch;
+
+    // Background task handles for non-blocking LoadingInitial and LoadingLot states.
+    std::future<std::string> mount_future;
+    bool mount_started = false;
+    bool archives_ready = false;
+
+    std::future<LoadedSaveLot> lot_future;
+    std::string pending_save_path;
+    uint64_t pending_zone_id = 0;
+
+    // Current loaded LDNB v3 lot architecture meshes (walls & floors).
+    assets::LotArchitecture lot_arch;
+    bool has_lot_arch = false;
+    int32_t arch_built_level = -999;
+    render::GpuMesh arch_wall_mesh{};
+    render::GpuMesh arch_floor_mesh{};
 
     bool running = true;
     bool dragging = false;
@@ -188,8 +142,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     std::vector<render::GpuDrawCall> draws;
     draws.reserve(1024);
 
-    const float load_bg[3] = {0.13f, 0.22f, 0.36f}; // Real TS4 plumbob loading navy
-    const float sky_rgb[3] = {0.48f, 0.68f, 0.90f}; // Daylight sky
+    const float load_bg[3] = {0.13f, 0.22f, 0.36f};
+    const float sky_rgb[3] = {0.48f, 0.68f, 0.90f};
     const float sun_dir[3] = {0.50f, 0.82f, 0.28f};
 
     auto show_toast = [&](const std::string& msg, uint64_t now_ms) {
@@ -199,8 +153,60 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
 
     auto set_speed = [&](int sp) {
         hud.clock_speed = std::clamp(sp, 0, 3);
-        client.send_line("SPEED\t" + std::to_string(hud.clock_speed));
+        if (opts.connect_port > 0) {
+            client.send_line("SPEED\t" + std::to_string(hud.clock_speed));
+        }
         audio_engine.play_speed_chime(hud.clock_speed);
+    };
+
+    auto begin_initial_load = [&]() {
+        game_state = GameState::LoadingInitial;
+        hud.screen = ViewerScreen::Loading;
+        hud.loading_label = app_dir.empty()
+            ? "NO TS4 INSTALL FOUND (SET OPENTS4_APP_DIR)"
+            : "MOUNTING DBPF & UI.PACKAGE ARCHIVES...";
+        if (!mount_started && !app_dir.empty()) {
+            mount_started = true;
+            mount_future = std::async(std::launch::async, [&cache, app_dir, packs_dir]() -> std::string {
+                std::string merr;
+                return cache.mount_archives(app_dir, packs_dir, merr) ? std::string{} : merr;
+            });
+        } else if (app_dir.empty()) {
+            archives_ready = true;
+        }
+    };
+
+    auto begin_lot_load = [&](const std::string& save_path, uint64_t zone_id) {
+        if (save_path.empty()) return;
+        pending_save_path = save_path;
+        pending_zone_id = zone_id;
+        game_state = GameState::LoadingLot;
+        hud.screen = ViewerScreen::Loading;
+        hud.show_pause_menu = false;
+        hud.show_options = false;
+        hud.loading_label = "LOADING LOT " + std::filesystem::path(save_path).filename().string() + "...";
+        lot_future = std::async(std::launch::async, [save_path, zone_id]() {
+            return load_lot_from_save(save_path, zone_id);
+        });
+    };
+
+    auto upload_arch_meshes = [&](int32_t max_level) {
+        assets::ArchitectureMesh wmesh, fmesh;
+        assets::build_architecture_mesh(lot_arch, max_level, wmesh, fmesh);
+        gpu.destroy_mesh(arch_wall_mesh);
+        gpu.destroy_mesh(arch_floor_mesh);
+        std::string uerr;
+        if (!wmesh.positions.empty() && !wmesh.indices.empty()) {
+            std::vector<render::GpuVertex> wv;
+            render::pack_gpu_vertices(wmesh.positions, wmesh.uvs, wmesh.indices, wv);
+            (void)gpu.upload_mesh(wv, wmesh.indices, arch_wall_mesh, uerr);
+        }
+        if (!fmesh.positions.empty() && !fmesh.indices.empty()) {
+            std::vector<render::GpuVertex> fv;
+            render::pack_gpu_vertices(fmesh.positions, fmesh.uvs, fmesh.indices, fv);
+            (void)gpu.upload_mesh(fv, fmesh.indices, arch_floor_mesh, uerr);
+        }
+        arch_built_level = max_level;
     };
 
     auto export_safe_save_copy = [&](uint64_t now_ms) {
@@ -225,12 +231,35 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     auto handle_button = [&](const std::string& id, uint64_t now_ms) {
         if (id.empty()) return;
         audio_engine.play_ui_click();
-        if (id == "skip_load" || id == "resume") {
-            hud.screen = ViewerScreen::Live;
-            hud.show_pause_menu = false;
-            hud.show_options = false;
+        if (id == "skip_load") {
+            if (game_state == GameState::IntroMovie) {
+                begin_initial_load();
+            } else if (game_state == GameState::LoadingInitial && archives_ready) {
+                game_state = GameState::MainMenu;
+                hud.screen = ViewerScreen::MainMenu;
+            }
+        } else if (id == "resume") {
+            if (has_lot_arch || !live_snap.lot_objects.empty()) {
+                game_state = GameState::InLot;
+                hud.screen = ViewerScreen::Live;
+                hud.show_pause_menu = false;
+                hud.show_options = false;
+            } else if (!hud.saves.empty()) {
+                begin_lot_load(hud.saves[hud.selected_save_idx].path, live_snap.zone_id);
+            }
         } else if (id == "build_buy") {
-            hud.screen = ViewerScreen::BuildBuy;
+            if (has_lot_arch || !live_snap.lot_objects.empty()) {
+                game_state = GameState::InLot;
+                hud.screen = ViewerScreen::BuildBuy;
+            } else if (!hud.saves.empty()) {
+                begin_lot_load(hud.saves[hud.selected_save_idx].path, live_snap.zone_id);
+            }
+        } else if (id.rfind("load_save_", 0) == 0) {
+            const size_t si = static_cast<size_t>(std::strtoul(id.c_str() + 10, nullptr, 10));
+            if (si < hud.saves.size()) {
+                hud.selected_save_idx = si;
+                begin_lot_load(hud.saves[si].path, 0);
+            }
         } else if (id == "toggle_bb") {
             hud.screen = (hud.screen == ViewerScreen::BuildBuy) ? ViewerScreen::Live : ViewerScreen::BuildBuy;
         } else if (id == "floor_next") {
@@ -256,6 +285,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         } else if (id == "to_menu") {
             hud.show_options = false;
             hud.show_pause_menu = false;
+            game_state = GameState::MainMenu;
             hud.screen = ViewerScreen::MainMenu;
         } else if (id == "save_copy") {
             export_safe_save_copy(now_ms);
@@ -269,7 +299,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             const size_t si = static_cast<size_t>(std::strtoul(id.c_str() + 4, nullptr, 10));
             if (si < live_snap.active_sims.size()) {
                 hud.selected_sim_idx = si;
-                client.send_line("SELECT_SIM\t" + std::to_string(live_snap.active_sims[si].id));
+                if (opts.connect_port > 0) {
+                    client.send_line("SELECT_SIM\t" + std::to_string(live_snap.active_sims[si].id));
+                }
             }
         }
     };
@@ -289,24 +321,30 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             if (ev.type == SDL_EVENT_QUIT) {
                 running = false;
             } else if (ev.type == SDL_EVENT_KEY_DOWN) {
+                if (game_state == GameState::IntroMovie) {
+                    begin_initial_load();
+                    continue;
+                }
                 const SDL_Keycode k = ev.key.key;
                 if (k == SDLK_ESCAPE) {
                     if (hud.show_options || hud.show_pause_menu) {
                         hud.show_options = false;
                         hud.show_pause_menu = false;
-                    } else if (hud.screen == ViewerScreen::Live || hud.screen == ViewerScreen::BuildBuy) {
+                    } else if (game_state == GameState::InLot) {
                         hud.show_pause_menu = true;
                     } else {
                         running = false;
                     }
-                } else if (k == SDLK_Q && hud.screen == ViewerScreen::MainMenu) {
+                } else if (k == SDLK_Q && game_state == GameState::MainMenu) {
                     running = false;
                 } else if (k == SDLK_O) {
                     hud.show_options = !hud.show_options;
                     hud.show_pause_menu = false;
                 } else if (k == SDLK_TAB && !live_snap.active_sims.empty()) {
                     hud.selected_sim_idx = (hud.selected_sim_idx + 1) % live_snap.active_sims.size();
-                    client.send_line("SELECT_SIM\t" + std::to_string(live_snap.active_sims[hud.selected_sim_idx].id));
+                    if (opts.connect_port > 0) {
+                        client.send_line("SELECT_SIM\t" + std::to_string(live_snap.active_sims[hud.selected_sim_idx].id));
+                    }
                     audio_engine.play_ui_click();
                 } else if (k == SDLK_F) hud.show_wire = !hud.show_wire;
                 else if (k == SDLK_B) hud.cull_backfaces = !hud.cull_backfaces;
@@ -319,8 +357,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 else if (k == SDLK_2) set_speed(2);
                 else if (k == SDLK_3) set_speed(3);
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_RIGHT) {
-                // Right-click on the lot commands the active Sim to walk to the camera target/floor spot.
-                if (hud.screen == ViewerScreen::Live && !live_snap.active_sims.empty()) {
+                if (game_state == GameState::InLot && hud.screen == ViewerScreen::Live && !live_snap.active_sims.empty() && opts.connect_port > 0) {
                     const auto& sel = live_snap.active_sims[hud.selected_sim_idx];
                     std::ostringstream cmd;
                     cmd << "MOVE_TO\t" << sel.id << '\t' << cam.target.x << '\t' << cam.target.z;
@@ -332,6 +369,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 const std::string hit = hit_test_hud(hud, ev.button.x, ev.button.y);
                 if (!hit.empty()) {
                     handle_button(hit, now);
+                } else if (game_state == GameState::IntroMovie) {
+                    begin_initial_load();
                 } else if (!hud.show_options && !hud.show_pause_menu) {
                     dragging = true;
                 }
@@ -344,7 +383,85 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             }
         }
 
-        if (hud.screen == ViewerScreen::Live || hud.screen == ViewerScreen::BuildBuy) {
+        // --- GameState transitions ---
+        if (game_state == GameState::IntroMovie && (now - start_ms) >= 1200) {
+            begin_initial_load();
+        } else if (game_state == GameState::LoadingInitial) {
+            if (mount_future.valid() && future_ready(mount_future)) {
+                const std::string merr = mount_future.get();
+                if (!merr.empty()) {
+                    std::cerr << "[OpenTS4] Archive mount warning: " << merr << '\n';
+                } else {
+                    (void)cache.load_sim_body_geom(gpu);
+                }
+                archives_ready = true;
+            }
+            if (archives_ready) {
+                if (!opts.save_path.empty()) {
+                    begin_lot_load(opts.save_path, live_snap.zone_id);
+                } else {
+                    game_state = GameState::MainMenu;
+                    hud.screen = ViewerScreen::MainMenu;
+                }
+            }
+        } else if (game_state == GameState::LoadingLot && lot_future.valid() && future_ready(lot_future)) {
+            LoadedSaveLot loaded = lot_future.get();
+            if (loaded.ok) {
+                lot_arch = std::move(loaded.architecture);
+                has_lot_arch = !lot_arch.floors.empty() || !lot_arch.walls.empty();
+                upload_arch_meshes(hud.max_floor_level);
+                if (opts.connect_port <= 0 || live_snap.lot_objects.empty()) {
+                    live_snap.lot_objects = std::move(loaded.objects);
+                    live_snap.zone_id = loaded.zone_id;
+                    if (live_snap.household_name.empty()) {
+                        live_snap.household_name = std::filesystem::path(pending_save_path).stem().string();
+                    }
+                }
+                cam.target = {loaded.center_x, 1.0f, loaded.center_z};
+                cam.distance = 36.0f;
+                framed_lot = true;
+                std::cout << "[OpenTS4 LDNB] Loaded zone=0x" << std::hex << loaded.zone_id << std::dec
+                          << " " << static_cast<int>(loaded.width) << "x"
+                          << static_cast<int>(loaded.depth) << "x" << static_cast<int>(loaded.num_levels)
+                          << " floors=" << lot_arch.floors.size()
+                          << " walls=" << lot_arch.walls.size()
+                          << " objects=" << live_snap.lot_objects.size()
+                          << " elev_ok=" << loaded.elev_valid
+                          << " elev_nan=" << loaded.elev_nan << '\n';
+                game_state = GameState::InLot;
+                hud.screen = ViewerScreen::Live;
+            } else {
+                show_toast("LOAD FAILED: " + loaded.error, now);
+                game_state = GameState::MainMenu;
+                hud.screen = ViewerScreen::MainMenu;
+            }
+        }
+
+        // Optional live snapshot stream from opents4_pyboot (--connect).
+        if (opts.connect_port > 0) {
+            if (!client.is_connected() && (now - last_reconnect) > 1000) {
+                last_reconnect = now;
+                client.connect_localhost(opts.connect_port);
+            }
+            client.poll_lines(lines);
+            for (const auto& line : lines) {
+                if (protocol::apply_snapshot_line(line, pending_snap)) {
+                    live_snap = pending_snap;
+                    if (!live_snap.active_sims.empty() && hud.selected_sim_idx >= live_snap.active_sims.size()) {
+                        hud.selected_sim_idx = 0;
+                    }
+                }
+            }
+            if (!framed_lot && !live_snap.lot_objects.empty() && game_state == GameState::InLot) {
+                float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+                for (const auto& obj : live_snap.lot_objects) { sx += obj.x; sy += obj.y; sz += obj.z; }
+                const float inv = 1.0f / static_cast<float>(live_snap.lot_objects.size());
+                cam.target = {sx * inv, std::max(0.5f, sy * inv), sz * inv};
+                framed_lot = true;
+            }
+        }
+
+        if (game_state == GameState::InLot) {
             const bool* keys = SDL_GetKeyboardState(nullptr);
             const float pan_speed = 18.0f * dt * std::max(0.5f, cam.distance / 28.0f);
             const float sin_y = std::sin(cam.yaw);
@@ -355,46 +472,13 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             if (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT]) { cam.target.x += cos_y * pan_speed; cam.target.z -= sin_y * pan_speed; }
         }
 
-        // Poll live snapshot stream from opents4_pyboot.
-        if (!client.is_connected() && (now - last_reconnect) > 1000) {
-            last_reconnect = now;
-            client.connect_localhost(opts.connect_port);
-        }
-        client.poll_lines(lines);
-        for (const auto& line : lines) {
-            if (protocol::apply_snapshot_line(line, pending_snap)) {
-                live_snap = pending_snap;
-                if (!live_snap.active_sims.empty() && hud.selected_sim_idx >= live_snap.active_sims.size()) {
-                    hud.selected_sim_idx = 0;
-                }
-            }
-        }
-
-        // Auto-frame the camera onto the exact lot centroid once objects arrive.
-        if (!framed_lot && !live_snap.lot_objects.empty()) {
-            float sx = 0.0f, sy = 0.0f, sz = 0.0f;
-            for (const auto& obj : live_snap.lot_objects) {
-                sx += obj.x; sy += obj.y; sz += obj.z;
-            }
-            const float inv = 1.0f / static_cast<float>(live_snap.lot_objects.size());
-            cam.target = {sx * inv, std::max(0.5f, sy * inv), sz * inv};
-            cam.distance = 32.0f;
-            framed_lot = true;
-            std::cout << "[OpenTS4 Live] Framed lot '" << live_snap.household_name
-                      << "' (" << live_snap.lot_objects.size() << " objects)\n";
-        }
-
-        // Auto-transition from Loading screen to Main Menu after brief splash once lot arrives.
-        if (hud.screen == ViewerScreen::Loading && framed_lot && (now - start_ms) > 1800) {
-            hud.screen = ViewerScreen::MainMenu;
-        }
-
+        // --- Render Frame ---
         draws.clear();
-        const float* bg = (hud.screen == ViewerScreen::Loading) ? load_bg : sky_rgb;
+        const bool is_loading = (hud.screen == ViewerScreen::Loading);
+        const float* bg = is_loading ? load_bg : sky_rgb;
         render::OrbitCamera active_cam = cam;
 
-        if (hud.screen == ViewerScreen::Loading) {
-            // Centered spinning 3D green plumbob diamond!
+        if (is_loading) {
             active_cam.target = {0.0f, 0.0f, 0.0f};
             active_cam.yaw = 0.0f;
             active_cam.pitch = 0.12f;
@@ -406,7 +490,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             pdc.tint[0] = 0.22f; pdc.tint[1] = 0.95f; pdc.tint[2] = 0.34f; pdc.tint[3] = 1.0f;
             draws.push_back(pdc);
         } else {
-            if (hud.screen == ViewerScreen::MainMenu && !dragging) {
+            if (game_state == GameState::MainMenu && !dragging) {
                 cam.orbit(0.0025f, 0.0f);
             }
             if (hud.show_ground) {
@@ -417,27 +501,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                 gd.double_sided = true;
                 draws.push_back(gd);
             }
-            if (live_snap.zone_id != 0 && live_snap.zone_id != arch_zone_id) {
-                load_lot_architecture(live_snap.zone_id);
-            }
             if (has_lot_arch) {
                 if (arch_built_level != hud.max_floor_level) {
-                    assets::ArchitectureMesh wmesh, fmesh;
-                    assets::build_architecture_mesh(lot_arch, hud.max_floor_level, wmesh, fmesh);
-                    gpu.destroy_mesh(arch_wall_mesh);
-                    gpu.destroy_mesh(arch_floor_mesh);
-                    std::string uerr;
-                    if (!wmesh.positions.empty() && !wmesh.indices.empty()) {
-                        std::vector<render::GpuVertex> wv;
-                        render::pack_gpu_vertices(wmesh.positions, wmesh.uvs, wmesh.indices, wv);
-                        (void)gpu.upload_mesh(wv, wmesh.indices, arch_wall_mesh, uerr);
-                    }
-                    if (!fmesh.positions.empty() && !fmesh.indices.empty()) {
-                        std::vector<render::GpuVertex> fv;
-                        render::pack_gpu_vertices(fmesh.positions, fmesh.uvs, fmesh.indices, fv);
-                        (void)gpu.upload_mesh(fv, fmesh.indices, arch_floor_mesh, uerr);
-                    }
-                    arch_built_level = hud.max_floor_level;
+                    upload_arch_meshes(hud.max_floor_level);
                 }
                 if (arch_floor_mesh.vbuf) {
                     render::GpuDrawCall fd{};
@@ -493,7 +559,6 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             for (size_t i = 0; i < live_snap.active_sims.size(); ++i) {
                 const auto& sim = live_snap.active_sims[i];
                 const bool is_sel = (i == hud.selected_sim_idx);
-
                 bool drew_parts = false;
                 for (uint64_t part_id : sim.casp_parts) {
                     const render::CachedCaspPart* part = cache.get_or_load_casp_part(gpu, part_id);
@@ -503,13 +568,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                     sdc.texture = part->texture;
                     sdc.alpha_cutout = part->alpha_cutout;
                     render::make_trs_matrix(sim.x, sim.y, sim.z, 0, 0, 0, 1, 1.0f, sdc.model);
-                    if (part->texture) {
-                        sdc.tint[0] = 1.0f; sdc.tint[1] = 1.0f; sdc.tint[2] = 1.0f;
-                    } else if (is_sel) {
-                        sdc.tint[0] = 0.95f; sdc.tint[1] = 0.72f; sdc.tint[2] = 0.86f;
-                    } else {
-                        sdc.tint[0] = 0.84f; sdc.tint[1] = 0.74f; sdc.tint[2] = 0.66f;
-                    }
+                    if (part->texture) { sdc.tint[0] = 1.0f; sdc.tint[1] = 1.0f; sdc.tint[2] = 1.0f; }
+                    else if (is_sel)   { sdc.tint[0] = 0.95f; sdc.tint[1] = 0.72f; sdc.tint[2] = 0.86f; }
+                    else               { sdc.tint[0] = 0.84f; sdc.tint[1] = 0.74f; sdc.tint[2] = 0.66f; }
                     sdc.tint[3] = 1.0f;
                     sdc.double_sided = true;
                     draws.push_back(sdc);
@@ -520,16 +581,13 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                     sdc.mesh = &cache.sim_body_mesh();
                     render::make_trs_matrix(sim.x, sim.y, sim.z, 0, 0, 0, 1, 1.0f, sdc.model);
                     if (!cache.has_real_sim_body()) {
-                        sdc.model[0] *= 0.45f;
-                        sdc.model[5] *= 1.70f;
-                        sdc.model[10] *= 0.32f;
+                        sdc.model[0] *= 0.45f; sdc.model[5] *= 1.70f; sdc.model[10] *= 0.32f;
                     }
                     if (is_sel) { sdc.tint[0] = 0.95f; sdc.tint[1] = 0.65f; sdc.tint[2] = 0.88f; }
                     else        { sdc.tint[0] = 0.82f; sdc.tint[1] = 0.72f; sdc.tint[2] = 0.64f; }
                     sdc.tint[3] = 1.0f;
                     draws.push_back(sdc);
                 }
-
                 render::GpuDrawCall pdc{};
                 pdc.mesh = &cache.plumbob_mesh();
                 const float spin = static_cast<float>(now) * 0.002f;
@@ -537,8 +595,9 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
                     sim.x, sim.y + 2.35f + bob, sim.z,
                     0.0f, std::sin(spin * 0.5f), 0.0f, std::cos(spin * 0.5f),
                     is_sel ? 1.15f : 0.70f, pdc.model);
-                if (is_sel) { pdc.tint[0] = 0.22f; pdc.tint[1] = 0.95f; pdc.tint[2] = 0.35f; }
-                else        { pdc.tint[0] = 0.35f; pdc.tint[1] = 0.65f; pdc.tint[2] = 0.45f; }
+                pdc.tint[0] = is_sel ? 0.22f : 0.32f;
+                pdc.tint[1] = is_sel ? 0.96f : 0.72f;
+                pdc.tint[2] = is_sel ? 0.34f : 0.46f;
                 pdc.tint[3] = 1.0f;
                 draws.push_back(pdc);
             }
@@ -553,7 +612,7 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
         if (now - last_title_ms > 400) {
             last_title_ms = now;
             const std::string title =
-                "The Sims 4 — " + live_snap.household_name
+                "The Sims 4" + (live_snap.household_name.empty() ? "" : (" — " + live_snap.household_name))
                 + " (" + std::to_string(cache.resolved_count()) + " models, "
                 + std::to_string(cache.texture_count()) + " textures)";
             SDL_SetWindowTitle(window, title.c_str());

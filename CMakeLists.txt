@@ -194,8 +194,10 @@ if(SDL3_FOUND)
 
     add_executable(opents4_viewer
         tools/opents4_viewer/main.cpp
+        tools/opents4_viewer/auto_discovery.cpp
         tools/opents4_viewer/hud_overlay.cpp
         tools/opents4_viewer/live_metal_mode.cpp
+        tools/opents4_viewer/save_lot_loader.cpp
     )
     target_link_libraries(opents4_viewer PRIVATE opents4_gpu opents4_audio opents4_assets opents4_render opents4_sim opents4_world opents4_protocol opents4_core SDL3::SDL3 opents4_warnings)
 

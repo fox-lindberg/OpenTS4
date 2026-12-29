@@ -64,15 +64,18 @@ void build_hud_overlay(
     ui.begin(vw, vh);
     state.buttons.clear();
 
-    // --- LOADING SCREEN (real STBL tips from Strings_ENG_US.package) ---
+    // --- LOADING / INTRO SCREEN (real STBL tips from Strings_ENG_US.package) ---
     if (state.screen == ViewerScreen::Loading) {
         const std::string title = "THE SIMS 4";
         ui.text((vw - title.size() * 6.0f * 5.0f) * 0.5f, 64.0f, 5.0f, title, 0.45f, 0.95f, 0.55f, 1.0f);
+        if (!state.loading_label.empty()) {
+            ui.text((vw - state.loading_label.size() * 6.0f * 1.7f) * 0.5f, vh - 146.0f, 1.7f, state.loading_label, 0.72f, 0.88f, 1.0f, 0.95f);
+        }
         if (!stbl_tips.empty()) {
             const std::string& tip = stbl_tips[(now_ms / 3200) % stbl_tips.size()];
             ui.text((vw - tip.size() * 6.0f * 1.8f) * 0.5f, vh - 110.0f, 1.8f, tip, 0.92f, 0.96f, 1.0f, 0.96f);
         }
-        draw_btn(ui, state, vw - 220.0f, vh - 68.0f, 190.0f, 42.0f, "skip_load", "PLAY", 0.16f, 0.58f, 0.30f);
+        draw_btn(ui, state, vw - 220.0f, vh - 68.0f, 190.0f, 42.0f, "skip_load", "SKIP", 0.16f, 0.58f, 0.30f);
         return;
     }
 
@@ -90,6 +93,19 @@ void build_hud_overlay(
         draw_btn(ui, state, 32.0f, 268.0f, 290.0f, 44.0f, "build_buy", "BUILD / BUY", 0.14f, 0.34f, 0.58f);
         draw_btn(ui, state, 32.0f, 326.0f, 290.0f, 44.0f, "options", "GAME OPTIONS", 0.18f, 0.24f, 0.36f);
         draw_btn(ui, state, 32.0f, 384.0f, 290.0f, 44.0f, "exit", "EXIT GAME", 0.42f, 0.16f, 0.18f);
+
+        // Discovered local Slot_*.save selector list.
+        if (!state.saves.empty()) {
+            ui.text(32.0f, 452.0f, 1.7f, "SAVED GAMES", 0.72f, 0.84f, 0.96f, 0.95f);
+            const size_t max_show = std::min<size_t>(state.saves.size(), 6);
+            for (size_t i = 0; i < max_show; ++i) {
+                const bool sel = (i == state.selected_save_idx);
+                draw_btn(
+                    ui, state, 32.0f, 478.0f + static_cast<float>(i) * 42.0f, 296.0f, 36.0f,
+                    "load_save_" + std::to_string(i), state.saves[i].label,
+                    sel ? 0.16f : 0.12f, sel ? 0.48f : 0.20f, sel ? 0.32f : 0.32f, 0.95f, 1.35f);
+            }
+        }
 
         ui.text(32.0f, vh - 36.0f, 1.6f, "VERSION 1.130.87.1220", 0.72f, 0.80f, 0.90f, 0.85f);
         return;

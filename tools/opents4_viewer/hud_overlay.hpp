@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "game_state.hpp"
 #include "protocol/live_snapshot.hpp"
 #include "render/ui_overlay.hpp"
 
@@ -42,6 +43,9 @@ struct HudState {
     size_t selected_sim_idx = 0;
     std::string status_toast;
     uint64_t toast_until_ms = 0;
+    std::string loading_label;
+    std::vector<DiscoveredSave> saves;
+    size_t selected_save_idx = 0;
     std::vector<UiButton> buttons;
 };
 

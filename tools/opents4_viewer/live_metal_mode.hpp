@@ -12,10 +12,10 @@
 namespace opents4::viewer {
 
 struct LiveMetalOptions {
-    int connect_port = 47400;
-    std::string app_dir = "/Applications/EA Games/The Sims 4.app/Contents";
+    int connect_port = 0; // Optional TCP port for opents4_pyboot live Sim streaming
+    std::string app_dir;  // Empty = auto-discover macOS TS4 install
     std::string packs_dir;
-    std::string save_path; // Optional .save path for read-only LDNB v3 walls & floors
+    std::string save_path; // Optional hidden dev override for skipping MainMenu save pick
 };
 
 int run_live_metal_viewer(const LiveMetalOptions& opts);
