@@ -23,6 +23,7 @@ namespace opents4::viewer {
 enum class HudAnchor {
     StretchFull,
     TopLeft,
+    TopCenter,
     TopRight,
     BottomLeft,
     BottomRight,
@@ -47,6 +48,13 @@ struct HudLayer {
     double tick_accum_ms = 0.0;
     bool uploaded_once = false;
     bool logged_stats = false;
+
+    // Tight normalized [0..1] bounding box of visible pixels (alpha > 8).
+    bool has_content_bounds = false;
+    float cb_x0 = 0.0f;
+    float cb_y0 = 0.0f;
+    float cb_x1 = 1.0f;
+    float cb_y1 = 1.0f;
 
     // Computed window-space rectangle updated each frame.
     float screen_x = 0.0f;

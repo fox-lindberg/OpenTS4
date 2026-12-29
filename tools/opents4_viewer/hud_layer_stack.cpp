@@ -80,6 +80,37 @@ gfx::DdsAtlasResolver make_ui_dds_resolver(assets::DbpfPackage& uipkg) {
     };
 }
 
+void compute_content_bounds(HudLayer& layer) noexcept {
+    if (layer.has_content_bounds || !layer.host || layer.rgba.empty()) return;
+    const uint32_t w = layer.host->width();
+    const uint32_t h = layer.host->height();
+    if (w == 0 || h == 0 || layer.rgba.size() < static_cast<size_t>(w) * h * 4u) return;
+
+    uint32_t min_x = w, min_y = h, max_x = 0, max_y = 0;
+    bool found = false;
+    for (uint32_t y = 0; y < h; ++y) {
+        const uint8_t* row = layer.rgba.data() + static_cast<size_t>(y) * w * 4u;
+        for (uint32_t x = 0; x < w; ++x) {
+            if (row[x * 4u + 3u] > 8u) {
+                found = true;
+                if (x < min_x) min_x = x;
+                if (x > max_x) max_x = x;
+                if (y < min_y) min_y = y;
+                if (y > max_y) max_y = y;
+            }
+        }
+    }
+    if (!found) return;
+    layer.cb_x0 = static_cast<float>(min_x) / static_cast<float>(w);
+    layer.cb_y0 = static_cast<float>(min_y) / static_cast<float>(h);
+    layer.cb_x1 = static_cast<float>(max_x + 1u) / static_cast<float>(w);
+    layer.cb_y1 = static_cast<float>(max_y + 1u) / static_cast<float>(h);
+    layer.has_content_bounds = true;
+    std::cout << "[HudStack] '" << layer.name << "' tight bounds: ["
+              << min_x << ".." << (max_x + 1u) << ", "
+              << min_y << ".." << (max_y + 1u) << "] of " << w << "x" << h << '\n';
+}
+
 void compute_anchored_rect(HudLayer& layer, float vw, float vh) noexcept {
     if (layer.anchor == HudAnchor::StretchFull) {
         layer.screen_x = 0.0f;
@@ -92,26 +123,41 @@ void compute_anchored_rect(HudLayer& layer, float vw, float vh) noexcept {
     const float ui_scale = std::min(vw / kBaseUiWidth, vh / kBaseUiHeight) * layer.scale_mul;
     layer.screen_w = layer.native_w * ui_scale;
     layer.screen_h = layer.native_h * ui_scale;
+
+    // Anchor against the tight visible content rect rather than raw SWF whitespace.
+    const float bx0 = layer.has_content_bounds ? layer.cb_x0 : 0.0f;
+    const float by0 = layer.has_content_bounds ? layer.cb_y0 : 0.0f;
+    const float bx1 = layer.has_content_bounds ? layer.cb_x1 : 1.0f;
+    const float by1 = layer.has_content_bounds ? layer.cb_y1 : 1.0f;
+    const float vis_w = (bx1 - bx0) * layer.screen_w;
+    const float vis_h = (by1 - by0) * layer.screen_h;
+    const float left_pad = bx0 * layer.screen_w;
+    const float top_pad  = by0 * layer.screen_h;
+
     switch (layer.anchor) {
         case HudAnchor::TopLeft:
-            layer.screen_x = 0.0f;
-            layer.screen_y = 0.0f;
+            layer.screen_x = -left_pad;
+            layer.screen_y = -top_pad;
+            break;
+        case HudAnchor::TopCenter:
+            layer.screen_x = (vw - vis_w) * 0.5f - left_pad;
+            layer.screen_y = -top_pad;
             break;
         case HudAnchor::TopRight:
-            layer.screen_x = vw - layer.screen_w;
-            layer.screen_y = 0.0f;
+            layer.screen_x = (vw - vis_w) - left_pad;
+            layer.screen_y = -top_pad;
             break;
         case HudAnchor::BottomLeft:
-            layer.screen_x = 0.0f;
-            layer.screen_y = vh - layer.screen_h;
+            layer.screen_x = -left_pad;
+            layer.screen_y = (vh - vis_h) - top_pad;
             break;
         case HudAnchor::BottomRight:
-            layer.screen_x = vw - layer.screen_w;
-            layer.screen_y = vh - layer.screen_h;
+            layer.screen_x = (vw - vis_w) - left_pad;
+            layer.screen_y = (vh - vis_h) - top_pad;
             break;
         case HudAnchor::Center:
-            layer.screen_x = (vw - layer.screen_w) * 0.5f;
-            layer.screen_y = (vh - layer.screen_h) * 0.5f;
+            layer.screen_x = (vw - vis_w) * 0.5f - left_pad;
+            layer.screen_y = (vh - vis_h) * 0.5f - top_pad;
             break;
         case HudAnchor::StretchFull:
             break;
@@ -249,6 +295,7 @@ void HudLayerStack::tick_and_build_sprites(
             l->tick_accum_ms = 0.0;
             l->host->tick(step_ms);
             if (l->host->render_rgba(l->rgba) && l->rgba.size() >= 4) {
+                compute_content_bounds(*l);
                 if (!l->logged_stats) {
                     const size_t n = l->rgba.size() / 4u;
                     size_t nt = 0;
@@ -269,6 +316,7 @@ void HudLayerStack::tick_and_build_sprites(
         }
 
         if (l->tex.tex) {
+            compute_anchored_rect(*l, vw, vh);
             render::UiSpriteDraw sp{};
             sp.texture = &l->tex;
             sp.x = l->screen_x;
