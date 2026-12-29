@@ -302,12 +302,14 @@ bool rewrite_gfx_to_swf(
             const bool need_comm = contains_ascii(payload, "CommunicationManager");
             const bool need_hl = contains_ascii(payload, "FindControllerHighlight");
             const bool need_motive = contains_ascii(payload, "RestartCommodityContainers");
-            if (need_cinit || need_comm || need_hl || need_motive) {
+            const bool need_rec = contains_ascii(payload, "RecoveryPanel");
+            if (need_cinit || need_comm || need_hl || need_motive || need_rec) {
                 std::vector<uint8_t> patched(payload.begin(), payload.end());
                 if (need_cinit) (void)patch_gameplay_state_cinit_guard(patched);
                 if (need_comm) (void)patch_comm_mgr_unknown_widget_guard(patched);
                 if (need_hl) (void)patch_highlight_extension_guard(patched);
                 if (need_motive) (void)patch_motive_panel_fixed_vector_guard(patched);
+                if (need_rec) (void)patch_recovery_panel_guard(patched);
                 write_tag(swf_out, tag, patched);
             } else {
                 write_tag(swf_out, tag, payload);
