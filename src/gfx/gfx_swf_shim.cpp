@@ -281,10 +281,13 @@ bool rewrite_gfx_to_swf(
             const auto clean = sanitize_define_sprite(payload, dummy);
             write_tag(swf_out, tag, clean);
             ++stats_out.tags_copied;
-        } else if (tag == 82u) { // DoABC2 -> guard cyclic $cinit, copy, then inject eager bootstrap
-            if (contains_ascii(payload, "UnfinishedBusinessAspirationUpdate")) {
+        } else if (tag == 82u) { // DoABC2 -> guard cyclic $cinit & UNKNOWN widgets, copy, then bootstrap
+            const bool need_cinit = contains_ascii(payload, "UnfinishedBusinessAspirationUpdate");
+            const bool need_comm = contains_ascii(payload, "CommunicationManager");
+            if (need_cinit || need_comm) {
                 std::vector<uint8_t> patched(payload.begin(), payload.end());
-                (void)patch_gameplay_state_cinit_guard(patched);
+                if (need_cinit) (void)patch_gameplay_state_cinit_guard(patched);
+                if (need_comm) (void)patch_comm_mgr_unknown_widget_guard(patched);
                 write_tag(swf_out, tag, patched);
             } else {
                 write_tag(swf_out, tag, payload);

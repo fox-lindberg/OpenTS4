@@ -90,6 +90,7 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
         "olympus.io",                 // 22
         "CommunicationManager",       // 23
         "SendUIMessage",              // 24
+        "tokens",                     // 25
     };
     constexpr uint32_t S_NS_LOC = 1;
     constexpr uint32_t S_LOCKEY = 2;
@@ -115,6 +116,7 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     constexpr uint32_t S_NS_IO = 22;
     constexpr uint32_t S_COMM_MGR = 23;
     constexpr uint32_t S_SEND_UI_MSG = 24;
+    constexpr uint32_t S_TOKENS = 25;
 
     // Namespace pool (1-indexed).
     // 1: PackageNamespace("")
@@ -148,6 +150,8 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     constexpr uint32_t MN_ADD_CB = 11;       // QName(NS_EMPTY, "addCallback")
     constexpr uint32_t MN_COMM_MGR = 12;     // QName(NS_IO, "CommunicationManager")
     constexpr uint32_t MN_SEND_UI_MSG = 13;  // QName(NS_EMPTY, "SendUIMessage")
+    constexpr uint32_t MN_TOKENS = 14;       // QName(NS_EMPTY, "tokens")
+    constexpr uint32_t MN_IDX = 15;          // MultinameL(NSS_EMPTY) for k.tokens[0]
 
     // Methods:
     //   0: script_init()
@@ -225,11 +229,27 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     b_loc.code.push_back(0x12); // iffalse pop_ret_empty
     const size_t j_empty2 = b_loc.code.size(); write_s24(b_loc.code, 0);
     b_loc.code.push_back(0xD6); // setlocal_2 (hash)
-    // Call ExternalInterface.call("OpenTS4.GetLocString", hash)
+    // Call ExternalInterface.call("OpenTS4.GetLocString", hash, token0)
     b_loc.code.push_back(0x60); write_u30(b_loc.code, MN_EI);
     b_loc.code.push_back(0x2C); write_u30(b_loc.code, S_GET_LOC);
-    b_loc.code.push_back(0xD2); // getlocal_2
-    b_loc.code.push_back(0x46); write_u30(b_loc.code, MN_CALL); write_u30(b_loc.code, 2);
+    b_loc.code.push_back(0xD2); // getlocal_2 (hash)
+    // Extract k.tokens[0] if present (for {0.Money} etc.), else ""
+    b_loc.code.push_back(0xD1);                                   // getlocal_1 (k)
+    b_loc.code.push_back(0x66); write_u30(b_loc.code, MN_TOKENS); // k.tokens
+    b_loc.code.push_back(0x2A);                                   // dup
+    b_loc.code.push_back(0x12);                                   // iffalse no_tok
+    const size_t j_notok = b_loc.code.size(); write_s24(b_loc.code, 0);
+    b_loc.code.push_back(0x24); b_loc.code.push_back(0);          // pushbyte 0
+    b_loc.code.push_back(0x66); write_u30(b_loc.code, MN_IDX);    // k.tokens[0]
+    b_loc.code.push_back(0x10);                                   // jump do_call
+    const size_t j_docall = b_loc.code.size(); write_s24(b_loc.code, 0);
+    const size_t notok_pos = b_loc.code.size();
+    patch_s24(j_notok, notok_pos);
+    b_loc.code.push_back(0x29);                                   // pop (null/undefined tokens)
+    b_loc.code.push_back(0x2C); write_u30(b_loc.code, S_EMPTY);   // ""
+    const size_t docall_pos = b_loc.code.size();
+    patch_s24(j_docall, docall_pos);
+    b_loc.code.push_back(0x46); write_u30(b_loc.code, MN_CALL); write_u30(b_loc.code, 3);
     b_loc.code.push_back(0x2A); // dup
     b_loc.code.push_back(0x12); // iffalse pop_fallback
     const size_t j_fb1 = b_loc.code.size(); write_s24(b_loc.code, 0);
@@ -303,7 +323,7 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     b_tag_cat.code.push_back(0x74); // convert_u
     b_tag_cat.code.push_back(0x48); // returnvalue
 
-    // Body 5: send_ui_msg(msgName, msgObj) -> CommunicationManager.SendUIMessage(msgName, msgObj)
+    // Body 5: send_ui_msg(msgName, msgObj) -> return CommunicationManager.SendUIMessage(msgName, msgObj)
     AbcMethodBody b_send_msg;
     b_send_msg.method_idx = M_SEND_MSG;
     b_send_msg.max_stack = 4;
@@ -313,8 +333,8 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     b_send_msg.code.push_back(0x60); write_u30(b_send_msg.code, MN_COMM_MGR);
     b_send_msg.code.push_back(0xD1); // getlocal_1
     b_send_msg.code.push_back(0xD2); // getlocal_2
-    b_send_msg.code.push_back(0x4F); write_u30(b_send_msg.code, MN_SEND_UI_MSG); write_u30(b_send_msg.code, 2);
-    b_send_msg.code.push_back(0x47); // returnvoid
+    b_send_msg.code.push_back(0x46); write_u30(b_send_msg.code, MN_SEND_UI_MSG); write_u30(b_send_msg.code, 2);
+    b_send_msg.code.push_back(0x48); // returnvalue
 
     const AbcMethodBody bodies[] = {b_init, b_loc, b_tag_hash, b_tag_name, b_tag_cat, b_send_msg};
 
@@ -354,7 +374,7 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     write_u30(out, 2u); write_u30(out, NS_EMPTY); write_u30(out, NS_AS3); // 1: NSS_TOSTR
 
     // Multinames
-    write_u30(out, 14u);
+    write_u30(out, 16u);
     out.push_back(0x07); write_u30(out, NS_LOC);   write_u30(out, S_LOCKEY);       // 1
     out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_LOCFUNC);      // 2
     out.push_back(0x07); write_u30(out, NS_UTILS); write_u30(out, S_TAGS);         // 3
@@ -368,6 +388,8 @@ std::vector<uint8_t> build_olympus_bootstrap_doabc2(
     out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_ADD_CB);       // 11
     out.push_back(0x07); write_u30(out, NS_IO);    write_u30(out, S_COMM_MGR);     // 12
     out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_SEND_UI_MSG);  // 13
+    out.push_back(0x07); write_u30(out, NS_EMPTY); write_u30(out, S_TOKENS);       // 14
+    out.push_back(0x1B); write_u30(out, NSS_TOSTR);                                // 15: MultinameL
 
     // Method signatures (6 methods)
     write_u30(out, 6u);
@@ -700,6 +722,209 @@ uint32_t patch_gameplay_state_cinit_guard(std::vector<uint8_t>& doabc2_payload) 
             for (int f = 0; f < 5; ++f) {
                 if (!read_u30(data, size, p, tmp)) return 0;
             }
+        }
+        if (!skip_traits(data, size, p)) return 0;
+    }
+    return 0;
+}
+
+uint32_t patch_comm_mgr_unknown_widget_guard(std::vector<uint8_t>& doabc2_payload) {
+    if (doabc2_payload.size() < 16) return 0;
+    size_t abc_start = 4;
+    while (abc_start < doabc2_payload.size() && doabc2_payload[abc_start] != 0) ++abc_start;
+    if (abc_start >= doabc2_payload.size()) return 0;
+    ++abc_start;
+
+    const uint8_t* data = doabc2_payload.data();
+    const size_t size = doabc2_payload.size();
+    size_t p = abc_start + 4;
+    uint32_t cnt = 0, tmp = 0;
+
+    for (int t = 0; t < 2; ++t) {
+        if (!read_u30(data, size, p, cnt)) return 0;
+        for (uint32_t i = 1; i < cnt; ++i) { if (!read_u30(data, size, p, tmp)) return 0; }
+    }
+    if (!read_u30(data, size, p, cnt)) return 0;
+    if (cnt > 1) p += static_cast<size_t>(cnt - 1) * 8u;
+    if (p > size) return 0;
+
+    if (!read_u30(data, size, p, cnt)) return 0;
+    std::vector<std::string> strs;
+    strs.reserve(cnt);
+    strs.emplace_back();
+    for (uint32_t i = 1; i < cnt; ++i) {
+        uint32_t slen = 0;
+        if (!read_u30(data, size, p, slen) || p + slen > size) return 0;
+        strs.emplace_back(reinterpret_cast<const char*>(data + p), slen);
+        p += slen;
+    }
+
+    if (!read_u30(data, size, p, cnt)) return 0;
+    std::vector<uint32_t> ns_str;
+    ns_str.reserve(cnt);
+    ns_str.push_back(0);
+    for (uint32_t i = 1; i < cnt; ++i) {
+        if (p >= size) return 0;
+        ++p;
+        uint32_t si = 0;
+        if (!read_u30(data, size, p, si)) return 0;
+        ns_str.push_back(si);
+    }
+
+    if (!read_u30(data, size, p, cnt)) return 0;
+    for (uint32_t i = 1; i < cnt; ++i) {
+        uint32_t sc = 0;
+        if (!read_u30(data, size, p, sc)) return 0;
+        for (uint32_t j = 0; j < sc; ++j) { if (!read_u30(data, size, p, tmp)) return 0; }
+    }
+
+    if (!read_u30(data, size, p, cnt)) return 0;
+    std::vector<std::string> mns;
+    mns.reserve(cnt);
+    mns.emplace_back();
+    for (uint32_t i = 1; i < cnt; ++i) {
+        if (p >= size) return 0;
+        const uint8_t k = data[p++];
+        if (k == 0x07 || k == 0x0D) {
+            uint32_t nsi = 0, ni = 0;
+            if (!read_u30(data, size, p, nsi) || !read_u30(data, size, p, ni)) return 0;
+            const std::string& ns = (nsi < ns_str.size() && ns_str[nsi] < strs.size()) ? strs[ns_str[nsi]] : std::string{};
+            const std::string& nm = (ni < strs.size()) ? strs[ni] : std::string{};
+            mns.push_back(ns.empty() ? nm : (ns + "::" + nm));
+        } else if (k == 0x0F || k == 0x10) {
+            uint32_t ni = 0;
+            if (!read_u30(data, size, p, ni)) return 0;
+            mns.push_back((ni < strs.size()) ? strs[ni] : std::string{});
+        } else if (k == 0x11 || k == 0x12) {
+            mns.emplace_back();
+        } else if (k == 0x09 || k == 0x0E) {
+            uint32_t ni = 0, nss = 0;
+            if (!read_u30(data, size, p, ni) || !read_u30(data, size, p, nss)) return 0;
+            mns.push_back((ni < strs.size()) ? strs[ni] : std::string{});
+        } else if (k == 0x1B || k == 0x1C) {
+            if (!read_u30(data, size, p, tmp)) return 0;
+            mns.emplace_back();
+        } else if (k == 0x1D) {
+            uint32_t mi = 0, tc = 0;
+            if (!read_u30(data, size, p, mi) || !read_u30(data, size, p, tc)) return 0;
+            for (uint32_t j = 0; j < tc; ++j) { if (!read_u30(data, size, p, tmp)) return 0; }
+            mns.emplace_back();
+        } else {
+            return 0;
+        }
+    }
+
+    if (!read_u30(data, size, p, cnt)) return 0;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        uint32_t pc = 0;
+        if (!read_u30(data, size, p, pc) || !read_u30(data, size, p, tmp)) return 0;
+        for (uint32_t j = 0; j < pc; ++j) { if (!read_u30(data, size, p, tmp)) return 0; }
+        if (!read_u30(data, size, p, tmp) || p >= size) return 0;
+        const uint8_t fl = data[p++];
+        if ((fl & 0x08u) != 0) {
+            uint32_t oc = 0;
+            if (!read_u30(data, size, p, oc)) return 0;
+            for (uint32_t j = 0; j < oc; ++j) { if (!read_u30(data, size, p, tmp) || p >= size) return 0; ++p; }
+        }
+        if ((fl & 0x80u) != 0) {
+            for (uint32_t j = 0; j < pc; ++j) { if (!read_u30(data, size, p, tmp)) return 0; }
+        }
+    }
+
+    if (!read_u30(data, size, p, cnt)) return 0;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        uint32_t ic = 0;
+        if (!read_u30(data, size, p, tmp) || !read_u30(data, size, p, ic)) return 0;
+        for (uint32_t j = 0; j < ic; ++j) {
+            if (!read_u30(data, size, p, tmp) || !read_u30(data, size, p, tmp)) return 0;
+        }
+    }
+
+    if (!read_u30(data, size, p, cnt)) return 0;
+    uint32_t comm_cls_idx = UINT32_MAX;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        uint32_t nm = 0, sn = 0, ic = 0, iinit = 0;
+        if (!read_u30(data, size, p, nm) || !read_u30(data, size, p, sn) || p >= size) return 0;
+        const uint8_t fl = data[p++];
+        if ((fl & 0x08u) != 0 && !read_u30(data, size, p, tmp)) return 0;
+        if (!read_u30(data, size, p, ic)) return 0;
+        for (uint32_t j = 0; j < ic; ++j) { if (!read_u30(data, size, p, tmp)) return 0; }
+        if (!read_u30(data, size, p, iinit) || !skip_traits(data, size, p)) return 0;
+        if (nm < mns.size() && mns[nm] == "olympus.io::CommunicationManager") {
+            comm_cls_idx = i;
+        }
+    }
+    if (comm_cls_idx == UINT32_MAX) return 0;
+
+    uint32_t target_method = UINT32_MAX;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        uint32_t cinit = 0, tc = 0;
+        if (!read_u30(data, size, p, cinit) || !read_u30(data, size, p, tc)) return 0;
+        for (uint32_t t = 0; t < tc; ++t) {
+            uint32_t tnm = 0;
+            if (!read_u30(data, size, p, tnm) || p >= size) return 0;
+            const uint8_t kd = data[p++];
+            const uint8_t k = kd & 0x0Fu;
+            uint32_t a = 0, b = 0, c = 0;
+            if (k == 0 || k == 6) {
+                if (!read_u30(data, size, p, a) || !read_u30(data, size, p, b) || !read_u30(data, size, p, c)) return 0;
+                if (c != 0) { if (p >= size) return 0; ++p; }
+            } else if (k == 1 || k == 2 || k == 3) {
+                if (!read_u30(data, size, p, a) || !read_u30(data, size, p, b)) return 0;
+                if (i == comm_cls_idx && tnm < mns.size() && mns[tnm] == "AddMessageListener") {
+                    target_method = b;
+                }
+            } else if (k == 4 || k == 5) {
+                if (!read_u30(data, size, p, a) || !read_u30(data, size, p, b)) return 0;
+            } else {
+                return 0;
+            }
+            if (((kd >> 4) & 0x04u) != 0) {
+                uint32_t mc = 0;
+                if (!read_u30(data, size, p, mc)) return 0;
+                for (uint32_t m = 0; m < mc; ++m) { if (!read_u30(data, size, p, a)) return 0; }
+            }
+        }
+    }
+    if (target_method == UINT32_MAX) return 0;
+
+    if (!read_u30(data, size, p, cnt)) return 0;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        if (!read_u30(data, size, p, tmp) || !skip_traits(data, size, p)) return 0;
+    }
+
+    if (!read_u30(data, size, p, cnt)) return 0;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        uint32_t mi = 0, clen = 0, ec = 0;
+        if (!read_u30(data, size, p, mi)) return 0;
+        for (int s = 0; s < 4; ++s) { if (!read_u30(data, size, p, tmp)) return 0; }
+        if (!read_u30(data, size, p, clen) || p + clen > size) return 0;
+        if (mi == target_method) {
+            const size_t code_end = p + clen;
+            // Match: pushstring "UNKNOWN", ifne +2 (14 02 00 00), pushfalse (27), returnvalue (48)
+            for (size_t q = p; q + 8 <= code_end; ++q) {
+                if (data[q] == 0x2C) {
+                    size_t r = q + 1;
+                    uint32_t si = 0;
+                    if (read_u30(data, code_end, r, si) && si < strs.size() && strs[si] == "UNKNOWN" &&
+                        r + 6 <= code_end && data[r] == 0x14 && data[r + 4] == 0x27 && data[r + 5] == 0x48) {
+                        // Drop both operands of `ifne` (pop; pop) and nop out `pushfalse; returnvalue`.
+                        doabc2_payload[r + 0] = 0x29; // pop
+                        doabc2_payload[r + 1] = 0x29; // pop
+                        doabc2_payload[r + 2] = 0x02; // nop
+                        doabc2_payload[r + 3] = 0x02; // nop
+                        doabc2_payload[r + 4] = 0x02; // nop
+                        doabc2_payload[r + 5] = 0x02; // nop
+                        return 1;
+                    }
+                }
+            }
+            return 0;
+        }
+        p += clen;
+        if (!read_u30(data, size, p, ec)) return 0;
+        for (uint32_t j = 0; j < ec; ++j) {
+            for (int f = 0; f < 5; ++f) { if (!read_u30(data, size, p, tmp)) return 0; }
         }
         if (!skip_traits(data, size, p)) return 0;
     }

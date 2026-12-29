@@ -27,4 +27,10 @@ namespace opents4::gfx {
 // Returns the number of call sites patched (0 or 1).
 uint32_t patch_gameplay_state_cinit_guard(std::vector<uint8_t>& doabc2_payload);
 
+// Surgical in-place patch (same byte length, zero offset shifts) in static
+// CommunicationManager.AddMessageListener(): when a standalone movie has no
+// WidgetManager shell, WidgetUtils.GetBaseName(widget) returns "UNKNOWN" and
+// AddMessageListener silently drops every listener (including UpdateHouseholdMoney).
+uint32_t patch_comm_mgr_unknown_widget_guard(std::vector<uint8_t>& doabc2_payload);
+
 } // namespace opents4::gfx

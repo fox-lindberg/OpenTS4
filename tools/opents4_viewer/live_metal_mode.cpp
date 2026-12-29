@@ -151,16 +151,33 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
     }
     gfx::ExternalInterfaceRouter ei_router;
     ei_router.register_query("OpenTS4.GetLocString", [&](const std::string& args) -> gfx::EiValue {
+        const size_t tab = args.find('\t');
+        const std::string key_str = (tab == std::string::npos) ? args : args.substr(0, tab);
+        const std::string tok0 = (tab == std::string::npos) ? std::string{} : args.substr(tab + 1);
         uint32_t key = 0;
         try {
-            key = static_cast<uint32_t>(std::stoul(args));
+            key = static_cast<uint32_t>(std::stoul(key_str));
         } catch (...) {
             return gfx::EiValue::undefined();
         }
-        if (auto it = loc_strings.find(key); it != loc_strings.end()) {
-            return gfx::EiValue::from_string(it->second);
+        auto it = loc_strings.find(key);
+        if (it == loc_strings.end()) return gfx::EiValue::undefined();
+        std::string out = it->second;
+        if (const size_t pos = out.find("{0.Money}"); pos != std::string::npos) {
+            std::string formatted = tok0.empty() ? "0" : tok0;
+            try {
+                const int64_t val = static_cast<int64_t>(std::llround(std::stod(formatted)));
+                const std::string digits = std::to_string(std::llabs(val));
+                std::string with_commas;
+                for (size_t i = 0; i < digits.size(); ++i) {
+                    if (i > 0 && (digits.size() - i) % 3 == 0) with_commas.push_back(',');
+                    with_commas.push_back(digits[i]);
+                }
+                formatted = (val < 0 ? "-$" : "$") + with_commas;
+            } catch (...) {}
+            out.replace(pos, 9, formatted);
         }
-        return gfx::EiValue::undefined();
+        return gfx::EiValue::from_string(std::move(out));
     });
     ei_router.register_command("ui.dialog.respond", [](const std::string& args) {
         std::cout << "[Ruffle EI] ui.dialog.respond(" << args << ")\n";
@@ -240,8 +257,8 @@ int run_live_metal_viewer(const LiveMetalOptions& opts) {
             return gfx::EiValue::from_object(obj.str());
         }
         if (svc == "BBGetVenueInfo") {
-            // VenueInfo slots parsed by OlympusObject.ParseObject() (no allowsSmallBusiness slot).
-            return gfx::EiValue::from_object("venueType=0;venueFlags=0;isFulfilled=true");
+            // VenueInfo slots parsed by OlympusObject.ParseObject() (venueType=1 = VenueTypes.RESIDENTIAL).
+            return gfx::EiValue::from_object("venueType=1;venueFlags=0;isFulfilled=true");
         }
         if (svc == "BBGetVenueRequirements") {
             return gfx::EiValue::from_object("isFulfilled=true;isLotFulfilled=true;currentTier=0");
